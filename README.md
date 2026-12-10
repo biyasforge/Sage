@@ -31,4 +31,5 @@ WARRANTY. See [LICENSE.txt](LICENSE.txt).
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), offline speech recognition
 - [SKSE Menu Framework](include/LICENSE-SKSEMenuFramework.txt) header (MIT)
 - nlohmann/json, SimpleIni, spdlog, xbyak, DirectXTK, rapidcsv (via vcpkg, each under its own license)
+- fmt (MIT-style, used by spdlog), OpenVR headers (Valve, BSD-3-Clause) and hde64 (Vyacheslav Patkov, BSD-style), included through CommonLibSSE-NG / spdlog
 - `tools/builtin-ai`: notices for the optional Built-in AI (llama.cpp, MIT; Qwen model, Apache-2.0)
