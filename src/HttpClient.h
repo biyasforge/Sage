@@ -1,0 +1,28 @@
+#pragma once
+
+// A small HTTPS/HTTP client (Windows WinHTTP) for the "Any AI" engine. One call at a time per object;
+// Cancel() from another thread aborts the call in progress.
+class HttpCall {
+public:
+    struct Result {
+        int status = 0;          // HTTP status, 0 when the server could not be reached
+        std::string body;
+        std::string error;       // network problem in plain words (empty when an HTTP status was received)
+        int retryAfterSec = 0;   // from a Retry-After header, 0 if none
+    };
+
+    // POST a JSON body. a_bearer empty = no Authorization header (local models).
+    Result PostJson(const std::string& a_url, const std::string& a_body, const std::string& a_bearer, int a_timeoutSec);
+    // Plain GET (health checks).
+    Result Get(const std::string& a_url, int a_timeoutSec);
+    void Cancel();
+
+private:
+    Result Send(const wchar_t* a_verb, const std::string& a_url, const std::string& a_body, const std::string& a_bearer, int a_timeoutSec);
+
+    std::mutex _lock;
+    void* _session = nullptr;
+    void* _connect = nullptr;
+    void* _request = nullptr;
+    bool _cancelled = false;
+};
