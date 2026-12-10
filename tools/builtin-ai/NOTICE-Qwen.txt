@@ -1,0 +1,4 @@
+Model: Qwen3.5-4B by the Qwen team (Alibaba Cloud), https://huggingface.co/Qwen/Qwen3.5-4B
+License: Apache License 2.0 (see LICENSE-Qwen-Apache-2.0.txt).
+File: Qwen3.5-4B-Q4_K_M.gguf, a quantized GGUF conversion published by bartowski
+(https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF). The weights are redistributed unchanged.
