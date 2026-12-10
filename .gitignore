@@ -1,0 +1,4 @@
+tests/sage_tests
+.superpowers/
+tools/builtin-ai-input/
+dist/
