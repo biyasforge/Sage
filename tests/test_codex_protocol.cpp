@@ -29,15 +29,33 @@ TEST_CASE("new question: exec with JSON output, read-only sandbox, Sage's tool s
     CHECK(a.back() == "-");
 }
 
-TEST_CASE("follow-up question resumes the session") {
+TEST_CASE("follow-up question resumes the session, with every exec option placed before 'resume'") {
+    // 'codex exec resume' only accepts the session id, --last, --all, images and the prompt.
+    // Options such as --sandbox and -C belong to 'codex exec' and are rejected after 'resume'
+    // ("unexpected argument '--sandbox' found"), so they must all come first.
     const auto a = BuildArgs("u", "gpt-5", "w", "o", "abc-123");
-    REQUIRE(a.size() > 3);
+    REQUIRE(a.size() > 4);
     CHECK(a[0] == "exec");
-    CHECK(a[1] == "resume");
-    CHECK(a[2] == "abc-123");
-    REQUIRE(Has(a, "-m"));
-    CHECK(a[Pos(a, "-m") + 1] == "gpt-5");
+    REQUIRE(Has(a, "resume"));
+    const auto r = Pos(a, "resume");
+    CHECK(r == a.size() - 3);
+    CHECK(a[r + 1] == "abc-123");
     CHECK(a.back() == "-");
+    for (const char* opt : { "--json", "--skip-git-repo-check", "--sandbox", "-C", "-o", "-c", "-m" }) {
+        CAPTURE(opt);
+        REQUIRE(Has(a, opt));
+        CHECK(Pos(a, opt) < r);
+    }
+    CHECK(a[Pos(a, "--sandbox") + 1] == "read-only");
+    CHECK(a[Pos(a, "-m") + 1] == "gpt-5");
+}
+
+TEST_CASE("a new question and a follow-up use the same options") {
+    const auto fresh = BuildArgs("u", "gpt-5", "w", "o", "");
+    auto follow = BuildArgs("u", "gpt-5", "w", "o", "abc-123");
+    const auto r = Pos(follow, "resume");
+    follow.erase(follow.begin() + r, follow.begin() + r + 2);
+    CHECK(follow == fresh);
 }
 
 TEST_CASE("the player's words never go on the command line") {
