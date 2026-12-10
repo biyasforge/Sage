@@ -1,0 +1,119 @@
+SAGE - your inner advisor in Skyrim (works with Claude, ChatGPT, Gemini, local models and more)
+==============================================================================================
+
+What it is
+----------
+A voice in your character's mind. Press $ (the key left of Enter on a French keyboard,
+"]" on QWERTY) to open the chat window and type. Voice input is off by default: turn it on in
+the Settings page, then HOLD V and speak. Sage looks at your game (stats, enemies, quests, inventory, spells, what you're looking
+at, recent events, every record from your mods, even a screenshot) and answers. Answers show
+on the HUD and are spoken aloud.
+
+Sage observes and advises. It can also run console commands for you: commands that only read
+information run at once; anything that changes your game shows a Run / Cancel box in the chat
+window first. Quitting, permanently deleting objects, killall, and killing/disabling/resetting
+your own character are always refused. Every command is logged in
+Documents\My Games\Skyrim Special Edition\Sage\console_history.txt.
+Turn console use off in Settings ("Allow console commands").
+
+Requirements
+------------
+- SKSE, Address Library for SKSE Plugins, SKSE Menu Framework
+- ONE AI of your choice (see STEP 2), or the optional Built-in AI download
+- A microphone (only for voice input)
+
+STEP 1 - Install Sage
+---------------------
+Install the archive with your mod manager (Vortex or MO2), like any SKSE plugin.
+
+STEP 2 - Choose your AI (one time)
+----------------------------------
+In game: SKSE Menu Framework -> Sage -> Settings -> AI. Pick one:
+
+ A) Claude Code (you have a Claude Pro or Max plan)
+    1. Open PowerShell and run:   irm https://claude.ai/install.ps1 | iex
+    2. Open a NEW PowerShell, type:   claude   , sign in in the browser, then type /exit
+    3. In Sage's settings choose "Claude Code".
+
+ B) ChatGPT through Codex CLI (you have a ChatGPT plan)
+    1. Install Node.js (nodejs.org), then in PowerShell run:   npm install -g @openai/codex
+    2. Type:   codex   , sign in with your ChatGPT account, then close it.
+    3. In Sage's settings choose "ChatGPT (Codex CLI)".
+
+ C) Any AI with an API key (OpenAI, Google Gemini, Mistral, Groq, OpenRouter, or any
+    OpenAI-compatible service)
+    1. Create an API key on the provider's website (pay-as-you-go or free tier, depending on the provider).
+    2. In Sage's settings choose "Any AI", pick the provider, paste the key, click "Save key",
+       type a model name, then click "Test connection".
+       The key is stored encrypted with your Windows account, never as plain text.
+
+ D) A free local model, fully offline (Ollama or LM Studio)
+    1. Install Ollama (ollama.com) and download a model, for example:   ollama pull llama3.1
+       or install LM Studio (lmstudio.ai), download a model and start its local server.
+    2. In Sage's settings choose "Any AI", provider "Ollama" or "LM Studio", type the model name,
+       then click "Test connection". No key needed.
+    Small local models may not be able to use Sage's game tools: if Sage says so, turn off
+    "Use game tools", or pick a bigger model that supports tools (function calling).
+
+ E) The Built-in AI (free, offline, nothing to set up)
+    1. Download the optional file "Sage - Built-in AI" from the Sage page on Nexus (about 3 GB)
+       and install it with your mod manager.
+    2. In Sage's settings choose "Built-in AI". The first answer takes longer while it loads.
+    If the game stutters or Sage says the AI ran out of memory, turn off "Use graphics card".
+
+STEP 3 - Download a voice model (only for voice input)
+------------------------------------------------------
+Download ONE of these files:
+   base  (148 MB, fast, start with this):
+       https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+   small (190 MB, more accurate with accents, a bit slower):
+       https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+Put it in Documents\My Games\Skyrim Special Edition\Sage\models
+(create the folders if needed). For the small model, also type models\ggml-small-q5_1.bin in
+Settings > Voice input > "Model file" and click Load model.
+
+STEP 4 - Play
+-------------
+- $ ("]" on QWERTY): open/close the chat window (type and press Enter).
+- Hold V: talk, release to send, once voice input is enabled in Settings.
+- Settings: open SKSE Menu Framework -> Sage -> Settings
+  (keys, model, persona name, what Sage calls you, voice, language, HUD...).
+
+Try:
+   "Report."                      - your current situation
+   "Who is fighting me?"          - enemies, their level, what they're casting
+   "What should I do in this fight?"
+   "What am I looking at?"
+   "What's the best spell I know against this enemy?"
+   "Which of my potions should I drink?"
+   "Where is my current quest objective?"
+   "What did I just pick up?"
+   "Search my mods for a spell that paralyzes enemies."
+
+Good to know
+------------
+- Sage uses your AI's own limits: your Claude or ChatGPT plan's usage, your API account's
+  credit, or nothing at all with a local model.
+- The first answer after loading a save takes a few seconds longer.
+- Sage remembers your conversation between sessions. "New conversation" in Settings
+  makes it forget (and applies persona changes).
+- Files: Documents\My Games\Skyrim Special Edition\Sage\
+      Sage.ini              settings
+      chat_history.jsonl    your conversation
+      persona_custom.txt    (optional) write your own personality to fully replace Sage's
+  Log: Documents\My Games\Skyrim Special Edition\SKSE\Sage.log
+- Privacy: Sage's game "senses" are only reachable from your own PC (127.0.0.1 with a
+  random secret). What you ask, plus the game info Sage looks up (and screenshots, if
+  allowed), is sent to the AI you chose. With a local model, nothing leaves your PC.
+
+Troubleshooting
+---------------
+- "Claude Code was not found" / "Codex was not found": redo STEP 2 A or B, or put the full
+  path in Sage.ini (sClaudePath / sCodexPath).
+- "not signed in": run claude (or codex) once in PowerShell and sign in.
+- "refused the API key" / "does not know this model": check the key and model name in
+  Settings -> AI and click "Test connection".
+- "Could not reach the local AI": start Ollama or LM Studio's server first.
+- Voice does nothing: check the microphone in Windows Settings -> Privacy -> Microphone
+  ("Let desktop apps access your microphone"), and that the model file exists.
+- Anything else: turn on Debug logging in Settings and post Sage.log on the mod page.
