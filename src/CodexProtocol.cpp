@@ -24,16 +24,17 @@ namespace {
 
 std::vector<std::string> CodexProtocol::BuildArgs(const std::string& a_mcpUrl, const std::string& a_model, const std::string& a_workDir,
     const std::string& a_answerFile, const std::string& a_sessionId) {
-    std::vector<std::string> a{ "exec" };
-    if (!a_sessionId.empty()) {
-        a.push_back("resume");
-        a.push_back(a_sessionId);
-    }
-    a.insert(a.end(), { "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-C", a_workDir, "-o", a_answerFile, "-c",
-                          "mcp_servers.sage.url=\"" + a_mcpUrl + "\"" });
+    // Every option belongs to 'codex exec' and goes before 'resume': the resume subcommand only
+    // accepts the session id and the prompt, and rejects options such as --sandbox after it.
+    std::vector<std::string> a{ "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-C", a_workDir, "-o",
+        a_answerFile, "-c", "mcp_servers.sage.url=\"" + a_mcpUrl + "\"" };
     if (!a_model.empty()) {
         a.push_back("-m");
         a.push_back(a_model);
+    }
+    if (!a_sessionId.empty()) {
+        a.push_back("resume");
+        a.push_back(a_sessionId);
     }
     a.push_back("-");
     return a;
