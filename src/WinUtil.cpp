@@ -1,6 +1,7 @@
 #include "WinUtil.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 std::wstring WinUtil::Widen(const std::string& s) {
     if (s.empty()) return {};
@@ -58,4 +59,8 @@ std::wstring WinUtil::SearchPathFor(const wchar_t* a_file) {
 bool WinUtil::FileExists(const std::filesystem::path& p) {
     std::error_code ec;
     return std::filesystem::is_regular_file(p, ec);
+}
+
+void WinUtil::OpenInShell(const std::filesystem::path& a_path) {
+    ShellExecuteW(nullptr, L"open", a_path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }

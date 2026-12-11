@@ -14,6 +14,7 @@ public:
     void Init() override;                // start the worker thread (once)
     void Warmup() override;              // start claude.exe early so the first answer is faster
     void Ask(std::string a_text, bool a_voice) override;
+    void Narrate(std::string a_request) override;
     void Stop() override;
     void NewConversation() override;
     void Restart() override;             // restart claude.exe (keeps the conversation)
@@ -41,6 +42,7 @@ private:
     void FinishTurn();
     std::string FindClaude(std::wstring& a_exe, std::wstring& a_prefixArgs);
     std::filesystem::path WritePersonaFile();
+    std::string PersonaText();
     std::filesystem::path WriteMcpConfig();
     std::string LoadSessionId();
     void SaveSessionId(const std::string& a_id);
@@ -67,6 +69,7 @@ private:
     std::atomic<bool> _resumeFailed{ false };
     std::atomic<bool> _gotInit{ false };
     bool _launchedWithResume = false;
+    std::string _launchedPersona;        // persona claude.exe was started with (worker thread only)
     std::chrono::steady_clock::time_point _launchTime{};
     std::mutex _stderrLock;
     std::deque<std::string> _stderrTail;

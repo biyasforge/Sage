@@ -1,4 +1,5 @@
 #include "EventLog.h"
+#include "Narrator.h"
 
 namespace {
     using Ctl = RE::BSEventNotifyControl;
@@ -82,7 +83,10 @@ RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::TESCombatEvent* a_even
     if (!player || !actor) return Ctl::kContinue;
     const auto state = a_event->newState.get();
     if (target == player && state == RE::ACTOR_COMBAT_STATE::kCombat)
+    {
         Add(std::format("{} started fighting you", NameOf(actor)));
+        Narrator::Notice(Narration::Kind::Fight, std::format("{} started fighting you", NameOf(actor)));
+    }
     return Ctl::kContinue;
 }
 
@@ -94,6 +98,7 @@ RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::TESDeathEvent* a_event
     if (!player || !dying) return Ctl::kContinue;
     if (killer == player) {
         Add(std::format("You killed {}", NameOf(dying)));
+        Narrator::Notice(Narration::Kind::Fight, std::format("You killed {}", NameOf(dying)));
     } else if (dying->GetPosition().GetDistance(player->GetPosition()) < 4000.0f) {
         if (killer)
             Add(std::format("{} was killed by {}", NameOf(dying), NameOf(killer)));
@@ -107,7 +112,10 @@ RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::TESActorLocationChange
     if (!a_event || a_event->actor.get() != Player()) return Ctl::kContinue;
     if (a_event->newLoc) {
         const char* n = a_event->newLoc->GetFullName();
-        if (n && *n) Add(std::format("You entered {}", n));
+        if (n && *n) {
+            Add(std::format("You entered {}", n));
+            Narrator::Notice(Narration::Kind::Place, std::format("You entered {}", n));
+        }
     }
     return Ctl::kContinue;
 }
@@ -135,7 +143,10 @@ RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::TESContainerChangedEve
 }
 
 RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::LevelIncrease::Event* a_event, RE::BSTEventSource<RE::LevelIncrease::Event>*) {
-    if (a_event) Add(std::format("You reached level {}", a_event->newLevel));
+    if (a_event) {
+        Add(std::format("You reached level {}", a_event->newLevel));
+        Narrator::Notice(Narration::Kind::Progress, std::format("You reached level {}", a_event->newLevel));
+    }
     return Ctl::kContinue;
 }
 
@@ -150,6 +161,7 @@ RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::SkillIncrease::Event* 
 
 RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::SpellsLearned::Event*, RE::BSTEventSource<RE::SpellsLearned::Event>*) {
     Add("You learned a new spell");
+    Narrator::Notice(Narration::Kind::Progress, "You learned a new spell");
     return Ctl::kContinue;
 }
 
@@ -157,7 +169,10 @@ RE::BSEventNotifyControl EventLog::ProcessEvent(const RE::TESEnterBleedoutEvent*
     if (!a_event || !a_event->actor) return Ctl::kContinue;
     auto* player = Player();
     if (a_event->actor.get() == player)
+    {
         Add("You were knocked down (bleedout)");
+        Narrator::Notice(Narration::Kind::Progress, "You were knocked down and are badly hurt");
+    }
     else if (player && a_event->actor->GetPosition().GetDistance(player->GetPosition()) < 3000.0f)
         Add(std::format("{} was knocked down", NameOf(a_event->actor.get())));
     return Ctl::kContinue;

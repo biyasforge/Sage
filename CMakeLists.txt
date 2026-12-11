@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
 	Sage
-	VERSION 1.0.0
+	VERSION 1.2.0
 	LANGUAGES C CXX
 )
 
@@ -76,6 +76,7 @@ target_link_libraries(
 		ole32
 		oleaut32
 		windowscodecs  # screenshot JPEG encoding
+		shell32      # open the personas / models folders
 )
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/pch.h)

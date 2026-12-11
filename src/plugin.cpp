@@ -23,6 +23,7 @@
 #include "GameTools.h"
 #include "Input.h"
 #include "McpServer.h"
+#include "Narrator.h"
 #include "Screenshot.h"
 #include "UI.h"
 #include "Voice.h"
@@ -99,6 +100,7 @@ namespace {
 
         Voice::onTranscript = [](const std::string& a_text) {
             Hud("You: " + a_text);
+            Narrator::PlayerSpoke();
             Agents::Current().Ask(a_text, true);
         };
         Chat::Get().onSystemMessage = [](const std::string& a_text) { Hud(Config::Snapshot().name + ": " + a_text); };
@@ -108,6 +110,7 @@ namespace {
         UI::Register();
         Input::Get().Register();
         Input::InstallTypingGuard();
+        Narrator::Start();
         logger::info("Sage ready");
     }
 
@@ -123,6 +126,7 @@ namespace {
         case SKSE::MessagingInterface::kPostLoadGame:
             GameTools::SetGameLoaded(true);
             EventLog::Get().Clear();
+            Narrator::Clear();
             EventLog::Get().Add(a_msg->type == SKSE::MessagingInterface::kNewGame ? "A new game started" : "A saved game was loaded");
             if (Config::Get().startWithGame) Agents::Current().Warmup();
             break;

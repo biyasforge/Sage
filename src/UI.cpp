@@ -6,10 +6,16 @@
 #include "BuiltinServer.h"
 #include "WinUtil.h"
 #include "Config.h"
+#include "Diagnostics.h"
 #include "GameTools.h"
 #include "Input.h"
+#include "Narrator.h"
+#include "NaturalVoice.h"
+#include "Persona.h"
 #include "SecretStore.h"
+#include "TtsProtocol.h"
 #include "Voice.h"
+#include "VoiceCatalog.h"
 
 namespace {
     MENU_WINDOW g_window = nullptr;
@@ -41,6 +47,7 @@ namespace {
         std::string text = g_input;
         g_input[0] = '\0';
         if (text.find_first_not_of(" \t\r\n") == std::string::npos) return;
+        Narrator::PlayerSpoke();
         Agents::Current().Ask(std::move(text), false);
         g_focusInput = true;
     }
@@ -241,6 +248,352 @@ namespace UI {
         return false;
     }
 
+    // ---- Settings > Persona: presets, the player's own persona files, name and extra instructions.
+    std::vector<std::string> g_personaFiles;
+    std::chrono::steady_clock::time_point g_personaFilesTime{};
+    char g_personaSaveName[64] = "My persona";
+    std::string g_personaMessage;
+
+    const std::vector<std::string>& PersonaFiles() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_personaFilesTime > std::chrono::seconds(2)) {   // new files show up while the menu is open
+            g_personaFiles = Persona::ListFiles(Config::PersonasFolder());
+            g_personaFilesTime = now;
+        }
+        return g_personaFiles;
+    }
+
+    void RenderPersonaSection(Config& cfg, bool& changed) {
+        ImGui::SeparatorText("Persona");
+        const std::string current = Persona::LabelFor(cfg.persona);
+        if (ImGui::BeginCombo("Persona##SagePersona", current.c_str())) {
+            for (const auto& p : Persona::Presets()) {
+                if (ImGui::Selectable(p.label, cfg.persona == p.id)) {
+                    cfg.persona = p.id;
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", p.summary);
+            }
+            const auto& files = PersonaFiles();
+            if (!files.empty()) ImGui::SeparatorText("My personas");
+            for (const auto& f : files) {
+                const std::string id = std::string(Persona::kFilePrefix) + f;
+                const std::string label = f + "##SagePersonaFile";
+                if (ImGui::Selectable(label.c_str(), cfg.persona == id)) {
+                    cfg.persona = id;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        Help("Who Sage is and how it talks. The built-in personas are ready to use. To make your own, see the buttons below. "
+             "A new persona applies to your next message, the conversation is kept.");
+        if (const auto* preset = Persona::FindPreset(cfg.persona)) ImGui::TextDisabled("%s", preset->summary);
+
+        changed |= InputString("Name", cfg.name, 64);
+        Help("Sage's name in the chat window and in its answers.");
+        changed |= InputString("Calls you", cfg.callMe, 64);
+        Help("How Sage addresses you, e.g. Master, Dragonborn, your character's name.");
+        changed |= InputString("Extra instructions", cfg.extraStyle, 1000);
+        Help("Optional, added on top of the persona, e.g. \"Never use more than two sentences.\" or \"Speak like a pirate.\"");
+
+        // Make your own: save the current persona (+ extra instructions) as a file the player can edit.
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        ImGui::InputText("##SagePersonaSaveName", g_personaSaveName, sizeof(g_personaSaveName));
+        ImGui::SameLine();
+        if (ImGui::Button("Save as my persona##SagePersonaSave")) {
+            const std::string name = Persona::SafeFileName(g_personaSaveName);
+            if (name.empty()) {
+                g_personaMessage = "Type a name for your persona first.";
+            } else {
+                const auto folder = Config::PersonasFolder();
+                std::error_code ec;
+                std::filesystem::create_directories(folder, ec);
+                const auto file = folder / std::filesystem::path(std::u8string(name.begin(), name.end()) + u8".txt");
+                const bool existed = std::filesystem::exists(file, ec);
+                if (!existed) {
+                    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+                    out << Persona::FileTextFor(Persona::CharacterFor(cfg.persona, folder), cfg.extraStyle, Persona::VoiceHints(cfg.persona, folder));
+                    cfg.extraStyle.clear();   // now part of the file
+                }
+                cfg.persona = std::string(Persona::kFilePrefix) + name;
+                changed = true;
+                g_personaFilesTime = {};
+                g_personaMessage = existed ? "A persona with that name already exists: it is now selected. Press Edit to change it."
+                                           : "Saved and selected. Press Edit to change what it says, then save the file.";
+            }
+        }
+        Help("Copies the current persona and your extra instructions into a text file in the personas folder and selects it. "
+             "Then press Edit, change the text in Notepad and save: Sage uses it from your next message.");
+        const bool isFile = cfg.persona.rfind(Persona::kFilePrefix, 0) == 0;
+        if (isFile) {
+            ImGui::SameLine();
+            if (ImGui::Button("Edit##SagePersonaEdit")) {
+                const std::string name = cfg.persona.substr(Persona::kFilePrefix.size());
+                WinUtil::OpenInShell(Config::PersonasFolder() / std::filesystem::path(std::u8string(name.begin(), name.end()) + u8".txt"));
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Open personas folder##SagePersonaFolder")) WinUtil::OpenInShell(Config::PersonasFolder());
+        Help("Every .txt file in this folder is a persona. README.txt there explains how to write one. You can also share persona files with friends.");
+        if (!g_personaMessage.empty()) ImGui::TextWrapped("%s", g_personaMessage.c_str());
+    }
+
+    // ---- Settings > Voice input / Voice output
+    char g_ttsKeyInput[256] = {};
+
+    void RenderVoiceInputSection(Config& cfg, bool& changed) {
+        ImGui::SeparatorText("Voice input (Whisper, runs on your PC)");
+        if (ImGui::Checkbox("Enable voice input", &cfg.voiceInput)) {
+            changed = true;
+            if (cfg.voiceInput) Voice::LoadModelAsync();
+        }
+        ImGui::TextWrapped("How well Sage understands you depends on the model you download. Bigger models understand accents, "
+                           "names and other languages better, but take longer before Sage answers. They run on the processor, "
+                           "so the graphics card stays free for the game.");
+
+        const auto current = cfg.WhisperModelPath().filename().string();
+        const auto dl = Voice::Download();
+        for (const auto& m : VoiceCatalog::WhisperModels()) {
+            ImGui::PushID(m.file);
+            const bool installed = Voice::ModelInstalled(m.file);
+            const std::string label = std::format("{} ({} MB){}", m.label, m.sizeMb, m.recommended ? "  - recommended" : "");
+            ImGui::BeginDisabled(!installed);
+            if (ImGui::RadioButton(label.c_str(), current == m.file) && current != m.file) {
+                cfg.whisperModel = std::string("models\\") + m.file;
+                changed = true;
+                Voice::LoadModelAsync();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (dl.file == m.file) {
+                const float frac = dl.total > 0 ? static_cast<float>(static_cast<double>(dl.done) / static_cast<double>(dl.total)) : 0.0f;
+                const std::string overlay = std::format("{} / {} MB", dl.done / 1000000, dl.total / 1000000);
+                ImGui::ProgressBar(std::min(frac, 1.0f), ImVec2{ ImGui::GetFontSize() * 10.0f, 0 }, overlay.c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Cancel")) Voice::CancelDownload();
+            } else if (installed) {
+                ImGui::TextDisabled("installed");
+            } else {
+                ImGui::BeginDisabled(!dl.file.empty());
+                if (ImGui::SmallButton("Download")) Voice::DownloadModel(m.file);
+                ImGui::EndDisabled();
+            }
+            ImGui::Indent();
+            ImGui::TextDisabled("%s", m.notes);
+            ImGui::Unindent();
+            ImGui::PopID();
+        }
+        if (!dl.message.empty()) ImGui::TextWrapped("%s", dl.message.c_str());
+        ImGui::TextWrapped("Model: %s", Voice::ModelStatus().c_str());
+        if (InputWithHint("Other model file##SageWhisperFile", "optional, e.g. models\\ggml-small.en.bin", cfg.whisperModel, 400)) changed = true;
+        Help("Any whisper.cpp model works (.bin). Put it in the models folder and type its name here. "
+             "Models ending in .en only understand English, but are a bit more accurate in English.");
+        ImGui::SameLine();
+        if (ImGui::Button("Load model")) Voice::LoadModelAsync();
+        if (ImGui::Button("Open models folder")) WinUtil::OpenInShell(Voice::ModelsFolder());
+        changed |= ComboString("Language", cfg.language, { "en", "fr", "de", "es", "it", "pt", "ru", "ja", "zh", "ar" }, "auto");
+        Help("auto works for most people. Setting your language helps the smaller models.");
+        if (ImGui::SliderInt("CPU threads", &cfg.whisperThreads, 1, 16)) changed = true;
+        Help("More threads = faster recognition, but less processor time left for the game. 4 is a good start.");
+    }
+
+    const char* TtsEngineChoice(TtsProtocol::Engine a_engine) {
+        switch (a_engine) {
+        case TtsProtocol::Engine::Natural: return "Natural voices (free, offline, optional download)";
+        case TtsProtocol::Engine::OpenAI: return "OpenAI voices (online, paid per use) or a local voice server";
+        case TtsProtocol::Engine::ElevenLabs: return "ElevenLabs (online, most natural, paid plan)";
+        default: return "Windows voices (built in, free, robotic)";
+        }
+    }
+
+    const char* TtsEngineNote(TtsProtocol::Engine a_engine) {
+        switch (a_engine) {
+        case TtsProtocol::Engine::Natural:
+            return "Human-sounding voices that run on your PC (Kokoro or Piper models). Free and private. "
+                   "Needs the optional \"Sage - Natural Voices\" download from the Sage page on Nexus. "
+                   "The voice starts about a second after the answer, a bit more on older processors.";
+        case TtsProtocol::Engine::OpenAI:
+            return "Very natural voices from OpenAI, paid per use with an API key (a few cents per hour of play for most people). "
+                   "Also works with a free local voice server that speaks the same language (for example Kokoro-FastAPI): type its address.";
+        case TtsProtocol::Engine::ElevenLabs:
+            return "The most natural and expressive voices, with thousands to choose from on elevenlabs.io. "
+                   "Needs an ElevenLabs API key; the free plan has a small monthly allowance.";
+        default:
+            return "Comes with Windows: instant and free, but it sounds like a computer. Add more voices in Windows Settings > "
+                   "Time & language > Speech. Pick another engine below for a more human voice.";
+        }
+    }
+
+    // Shared "paste a key / Save / Remove" block for the cloud voices.
+    void KeyEditor(const char* a_id, std::string& a_protected, bool& changed, const char* a_fallbackNote) {
+        ImGui::PushID(a_id);
+        if (!a_protected.empty()) ImGui::TextUnformatted("API key: saved (encrypted with your Windows account)");
+        else ImGui::TextUnformatted(a_fallbackNote ? a_fallbackNote : "API key: not set");
+        ImGui::InputTextWithHint("##key", "paste your API key here", g_ttsKeyInput, sizeof(g_ttsKeyInput), ImGuiInputTextFlags_Password);
+        ImGui::SameLine();
+        if (ImGui::Button("Save key") && g_ttsKeyInput[0] != '\0') {
+            std::string key = g_ttsKeyInput;
+            while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back()))) key.pop_back();
+            while (!key.empty() && std::isspace(static_cast<unsigned char>(key.front()))) key.erase(key.begin());
+            a_protected = SecretStore::Protect(key);
+            std::fill(std::begin(g_ttsKeyInput), std::end(g_ttsKeyInput), '\0');
+            std::fill(key.begin(), key.end(), '\0');
+            changed = true;
+        }
+        if (!a_protected.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Remove key")) {
+                a_protected.clear();
+                changed = true;
+            }
+        }
+        ImGui::PopID();
+    }
+
+    void RenderVoiceOutputSection(Config& cfg, bool& changed) {
+        ImGui::SeparatorText("Voice output");
+        changed |= ImGui::Checkbox("Speak answers", &cfg.speakAnswers);
+        const auto engine = TtsProtocol::EngineFrom(cfg.ttsEngine);
+        if (ImGui::BeginCombo("Voice engine", TtsEngineChoice(engine))) {
+            for (auto e : { TtsProtocol::Engine::Windows, TtsProtocol::Engine::Natural, TtsProtocol::Engine::OpenAI, TtsProtocol::Engine::ElevenLabs }) {
+                if (ImGui::Selectable(TtsEngineChoice(e), e == engine) && e != engine) {
+                    cfg.ttsEngine = TtsProtocol::EngineId(e);
+                    changed = true;
+                    Voice::StopSpeaking();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        Help("How natural Sage sounds depends on the engine you pick and, for natural voices, on the model you download.");
+        ImGui::TextWrapped("%s", TtsEngineNote(engine));
+        if (ImGui::Checkbox("Each persona uses its own voice", &cfg.voiceFollowsPersona)) {
+            changed = true;
+            Voice::ApplyVoiceSettings();
+        }
+        Help("Every built-in persona has a matching voice (for example a deep male voice for the Daedric Whisper, a bright one "
+             "for the Fairy). Sage uses it when your voice engine has it, otherwise the voice you pick below. "
+             "Your own personas can name voices with a line like \"# voice: bm_george\" in their file.");
+
+        switch (engine) {
+        case TtsProtocol::Engine::Windows:
+            if (ComboString("Voice", cfg.ttsVoice, Voice::ListVoices(), "Windows default")) {
+                changed = true;
+                Voice::ApplyVoiceSettings();
+            }
+            break;
+        case TtsProtocol::Engine::Natural: {
+            if (!NaturalVoice::RuntimeInstalled()) {
+                ImGui::TextColored(kWarnColor, "Not installed yet.");
+                ImGui::TextWrapped("Install the optional \"Sage - Natural Voices\" file from the Sage page on Nexus with your mod manager, "
+                                   "then press \"Look again\".");
+            }
+            const auto models = NaturalVoice::Models();
+            const VoiceCatalog::NaturalModel* chosen = nullptr;
+            for (const auto& m : models)
+                if (m.Name() == cfg.naturalModel) chosen = &m;
+            if (!chosen && !models.empty()) chosen = &models.front();
+            if (ImGui::BeginCombo("Model##SageNaturalModel", chosen ? chosen->Describe().c_str() : "none found")) {
+                for (const auto& m : models) {
+                    if (ImGui::Selectable(m.Describe().c_str(), chosen == &m)) {
+                        cfg.naturalModel = m.Name();
+                        cfg.naturalVoice.clear();
+                        changed = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            Help("Kokoro: the most natural offline voices (English, plus French, Spanish, Italian, Portuguese, Hindi, Japanese, "
+                 "Chinese voices in Kokoro 1.0). Piper: lighter and faster, one voice per model, many languages. "
+                 "Extra models (Kokoro or Piper folders from the sherpa-onnx project) can go in the voices folder.");
+            if (chosen) {
+                std::string currentVoice = cfg.naturalVoice.empty() && !chosen->speakers.empty() ? chosen->speakers.front() : cfg.naturalVoice;
+                if (ImGui::BeginCombo("Voice##SageNaturalVoice", VoiceCatalog::SpeakerLabel(currentVoice).c_str())) {
+                    for (const auto& sp : chosen->speakers) {
+                        if (ImGui::Selectable(VoiceCatalog::SpeakerLabel(sp).c_str(), sp == currentVoice)) {
+                            cfg.naturalVoice = sp;
+                            changed = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                Help("Pick a voice in the language Sage answers in. For Kokoro: af/am = US English, bf/bm = British English, "
+                     "ff = French, ef/em = Spanish, if/im = Italian, pf/pm = Portuguese (f = female, m = male).");
+            }
+            if (ImGui::SliderInt("Processor threads##SageNaturalThreads", &cfg.naturalThreads, 1, 8)) changed = true;
+            Help("More threads = the voice starts sooner, but less processor time for the game. 2 is a good start.");
+            if (ImGui::Button("Look again##SageNaturalRescan")) NaturalVoice::Rescan();
+            ImGui::SameLine();
+            if (ImGui::Button("Open voices folder##SageNaturalFolder")) {
+                std::error_code ec;
+                std::filesystem::create_directories(Config::SageFolder() / "voices", ec);
+                WinUtil::OpenInShell(Config::SageFolder() / "voices");
+            }
+            break;
+        }
+        case TtsProtocol::Engine::OpenAI: {
+            changed |= InputWithHint("Address##SageTtsUrl", "empty = OpenAI, or e.g. http://localhost:8880/v1", cfg.openaiTtsUrl);
+            Help("Leave empty for OpenAI. For a local voice server that copies OpenAI's speech API (Kokoro-FastAPI, openedai-speech...), "
+                 "type its address. Local servers need no key.");
+            KeyEditor("openai", cfg.openaiTtsKeyProtected, changed,
+                cfg.apiProvider == "OpenAI" && !cfg.apiKeyProtected.empty() ? "API key: using the OpenAI key from Settings > AI"
+                                                                           : "API key: not set");
+            changed |= InputWithHint("Model##SageTtsModel", "gpt-4o-mini-tts", cfg.openaiTtsModel, 128);
+            Help("gpt-4o-mini-tts follows the speaking style below. tts-1 is cheaper, tts-1-hd sounds a bit better. "
+                 "OpenAI has announced it will retire these speech models on 6 January 2027: Sage will need an update then. "
+                 "For a local server, use the model name it expects (for example kokoro).");
+            if (cfg.openaiTtsUrl.empty()) {
+                if (ComboString("Voice##SageTtsVoice", cfg.openaiTtsVoice, TtsProtocol::OpenAiVoices(), "onyx")) changed = true;
+                Help("Listen to the voices at openai.fm. onyx and ash are deep, fable is British, sage is calm.");
+            } else {
+                changed |= InputWithHint("Voice##SageTtsVoiceText", "voice name, e.g. bm_george", cfg.openaiTtsVoice, 128);
+            }
+            changed |= InputWithHint("Speaking style##SageTtsStyle", "e.g. calm, wise old mage, slight echo of authority", cfg.openaiTtsStyle, 400);
+            Help("How the voice should sound. Only gpt-4o-mini-tts follows it.");
+            break;
+        }
+        case TtsProtocol::Engine::ElevenLabs: {
+            KeyEditor("eleven", cfg.elevenKeyProtected, changed, nullptr);
+            changed |= InputWithHint("Voice ID##SageElevenVoice", "e.g. JBFqnCBsd6RMkjVDRZzb", cfg.elevenVoiceId, 64);
+            Help("On elevenlabs.io, open Voices, pick a voice and copy its ID. The default is George, a warm British narrator.");
+            if (ComboString("Model##SageElevenModel", cfg.elevenModel, { "eleven_flash_v2_5", "eleven_multilingual_v2" }, "eleven_flash_v2_5"))
+                changed = true;
+            Help("eleven_flash_v2_5: fast and cheaper, good for a game. eleven_multilingual_v2: richer voice, slower and costs more.");
+            break;
+        }
+        }
+
+        if (ImGui::SliderInt("Speed", &cfg.ttsRate, -10, 10)) { changed = true; Voice::ApplyVoiceSettings(); }
+        if (ImGui::SliderInt("Volume", &cfg.ttsVolume, 0, 100)) { changed = true; Voice::ApplyVoiceSettings(); }
+        if (ImGui::Button("Test voice")) {
+            if (changed) cfg.Save();
+            Voice::Speak("I am ready, " + cfg.callMe + ". This is how I will sound when I answer you.", true);
+        }
+        if (engine != TtsProtocol::Engine::Windows) {
+            const auto status = Voice::VoiceOutputStatus();
+            if (!status.empty() && status != "working") {
+                ImGui::SameLine();
+                ImGui::TextColored(kWarnColor, "Last problem:");
+                ImGui::TextWrapped("%s", status.c_str());
+            }
+        }
+    }
+
+    void RenderNarratorSection(Config& cfg, bool& changed) {
+        ImGui::SeparatorText("Narrator mode");
+        changed |= ImGui::Checkbox("Sage narrates your adventure", &cfg.narrator);
+        Help("Sage speaks up on its own when something happens, in the voice and style of your persona: "
+             "a new place, a fight, a level-up. It stays quiet while you talk to it and right after you asked something.");
+        if (!cfg.narrator) return;
+        ImGui::TextColored(kWarnColor, "Each narration is one AI request. With a paid API or a subscription limit, keep the pause long.");
+        if (ImGui::SliderInt("Pause between narrations (seconds)", &cfg.narratorCooldown, 20, 900)) changed = true;
+        changed |= ImGui::Checkbox("New places", &cfg.narratePlaces);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Fights", &cfg.narrateFights);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Level-ups and setbacks", &cfg.narrateProgress);
+    }
+
     void RenderAiSection(Config& cfg, bool& changed) {
         ImGui::SeparatorText("AI");
         if (ImGui::BeginCombo("AI##SageEngine", EngineChoice(cfg.engine))) {
@@ -268,7 +621,11 @@ namespace UI {
         case Engine::Codex:
             ImGui::TextWrapped("%s", Agents::Current().Describe().c_str());
             changed |= InputWithHint("Model##SageCodexModel", "empty = Codex default", cfg.codexModel, 128);
-            Help("Install Codex once (npm install -g @openai/codex), then run \"codex\" in a terminal and sign in with your ChatGPT account.");
+            Help("Install Codex once with the official installer: in PowerShell run\n"
+                 "irm https://chatgpt.com/codex/install.ps1 | iex\n"
+                 "Then open a NEW PowerShell, run \"codex\" and sign in with your ChatGPT account. "
+                 "Restart Vortex or MO2 before starting the game so they see the new program. "
+                 "(The npm install also works, but needs Node.js 22 or newer.)");
             break;
         case Engine::Builtin: {
             auto& server = BuiltinServer::Get();
@@ -370,7 +727,20 @@ namespace UI {
         }
         ImGui::SameLine();
         if (ImGui::Button("New conversation")) Agents::Current().NewConversation();
-        Help("Forgets everything said so far. Persona changes take effect in a new conversation.");
+        Help("Forgets everything said so far.");
+    }
+
+    std::string g_reportMessage;
+
+    void RenderHelpSection() {
+        ImGui::SeparatorText("Problems?");
+        if (ImGui::Button("Copy problem report")) g_reportMessage = Diagnostics::CopyReport();
+        Help("Copies your Sage settings and the end of Sage.log, so you can paste them on the Sage page when asking for help. "
+             "API keys and your Windows user name are hidden. Your conversation is not included, only Sage's error messages.");
+        ImGui::SameLine();
+        if (ImGui::Button("Open log folder")) WinUtil::OpenInShell(Diagnostics::LogFolder());
+        if (!g_reportMessage.empty()) ImGui::TextWrapped("%s", g_reportMessage.c_str());
+        ImGui::TextDisabled("Tip: turn on \"Debug logging\" below, make the problem happen again, then copy the report.");
     }
 
     void __stdcall RenderSettings() {
@@ -380,37 +750,15 @@ namespace UI {
 
         RenderAiSection(cfg, changed);
 
-        ImGui::SeparatorText("Persona");
-        changed |= InputString("Name", cfg.name, 64);
-        changed |= InputString("Calls you", cfg.callMe, 64);
-        changed |= InputString("Extra instructions", cfg.extraStyle, 1000);
-        Help("Optional, e.g. \"Speak like an ancient Dwemer scholar.\" For a fully custom persona, create persona_custom.txt in the Sage folder.");
+        RenderPersonaSection(cfg, changed);
 
         ImGui::SeparatorText("Keys");
         KeyButton("Open/close chat:", cfg.chatKey, "##chatkey");
         KeyButton("Hold to talk:", cfg.talkKey, "##talkkey");
 
-        ImGui::SeparatorText("Voice input (Whisper, offline)");
-        if (ImGui::Checkbox("Enable voice input", &cfg.voiceInput)) {
-            changed = true;
-            if (cfg.voiceInput) Voice::LoadModelAsync();
-        }
-        ImGui::TextWrapped("Model: %s", Voice::ModelStatus().c_str());
-        ImGui::TextWrapped("File: %s", cfg.WhisperModelPath().string().c_str());
-        if (InputString("Model file (optional)", cfg.whisperModel, 400)) changed = true;
-        if (ImGui::Button("Load model")) Voice::LoadModelAsync();
-        changed |= ComboString("Language", cfg.language, { "en", "fr", "de", "es", "it", "pt", "ru", "ja", "zh", "ar" }, "auto");
-        if (ImGui::SliderInt("CPU threads", &cfg.whisperThreads, 1, 16)) changed = true;
-
-        ImGui::SeparatorText("Voice output (Windows text-to-speech)");
-        changed |= ImGui::Checkbox("Speak answers", &cfg.speakAnswers);
-        if (ComboString("Voice", cfg.ttsVoice, Voice::ListVoices(), "Windows default")) {
-            changed = true;
-            Voice::ApplyVoiceSettings();
-        }
-        if (ImGui::SliderInt("Speed", &cfg.ttsRate, -10, 10)) { changed = true; Voice::ApplyVoiceSettings(); }
-        if (ImGui::SliderInt("Volume", &cfg.ttsVolume, 0, 100)) { changed = true; Voice::ApplyVoiceSettings(); }
-        if (ImGui::Button("Test voice")) Voice::Speak("Answer: I am ready, " + cfg.callMe + ".");
+        RenderVoiceInputSection(cfg, changed);
+        RenderVoiceOutputSection(cfg, changed);
+        RenderNarratorSection(cfg, changed);
 
         ImGui::SeparatorText("Console commands");
         changed |= ImGui::Checkbox("Allow console commands", &cfg.allowConsole);
@@ -424,6 +772,9 @@ namespace UI {
         changed |= ImGui::Checkbox("Allow Sage to look at the screen", &cfg.allowScreenshots);
         if (ImGui::SliderInt("Screenshot width", &cfg.screenshotMaxWidth, 640, 1920)) changed = true;
         changed |= ImGui::Checkbox("Debug logging (Sage.log)", &cfg.debugLog);
+        Help("Writes more details in Sage.log (commands sent to the AI, tool calls). Turn it on only while you look for a problem.");
+
+        RenderHelpSection();
 
         if (changed) cfg.Save();
         ImGui::Spacing();

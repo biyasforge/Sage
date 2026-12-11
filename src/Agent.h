@@ -9,6 +9,7 @@ public:
     virtual void Init() = 0;                              // start the worker (safe to call more than once)
     virtual void Warmup() {}                              // prepare early so the first answer is faster
     virtual void Ask(std::string a_text, bool a_voice) = 0;   // queue a player message
+    virtual void Narrate(std::string a_request) = 0;          // narrator mode: queue a "[Narrate] ..." request (not shown as a player message)
     virtual void Stop() = 0;                              // stop the current answer
     virtual void NewConversation() = 0;                   // forget the conversation and start fresh
     virtual void Restart() = 0;                           // reload settings / restart the engine (keeps the conversation)

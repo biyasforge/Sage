@@ -13,6 +13,7 @@ public:
 
     void Init() override;
     void Ask(std::string a_text, bool a_voice) override;
+    void Narrate(std::string a_request) override;
     void Stop() override;
     void NewConversation() override;
     void Restart() override {}

@@ -91,13 +91,16 @@ namespace {
 // ---------------------------------------------------------------------------- files
 
 std::filesystem::path ClaudeBridge::WritePersonaFile() {
-    const auto cfg = Config::Snapshot();
-    const std::string text = Persona::WithCustomOverride(Persona::Build(cfg.name, cfg.callMe, cfg.extraStyle, "Claude, made by Anthropic"),
-        Config::SageFolder() / "persona_custom.txt");
+    const std::string text = PersonaText();
+    _launchedPersona = text;
     const auto path = Config::SageFolder() / "persona_active.txt";
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << text;
     return path;
+}
+
+std::string ClaudeBridge::PersonaText() {
+    return Config::Snapshot().SystemPrompt("Claude, made by Anthropic");
 }
 
 std::filesystem::path ClaudeBridge::WriteMcpConfig() {
@@ -546,6 +549,13 @@ void ClaudeBridge::Ask(std::string a_text, bool a_voice) {
     _cv.notify_all();
 }
 
+void ClaudeBridge::Narrate(std::string a_request) {
+    std::lock_guard l(_lock);
+    if (_busy || !_queue.empty()) return;   // the player's questions come first
+    _queue.push_back({ std::move(a_request), false });
+    _cv.notify_all();
+}
+
 void ClaudeBridge::Stop() {
     if (!_busy) return;
     KillProcess();
@@ -622,6 +632,13 @@ void ClaudeBridge::Worker() {
         const std::string text = std::format("[Context: {}]\n[{}] {}", context, item.voice ? "Spoken" : "Typed", item.text);
         json msg = { { "type", "user" }, { "message", { { "role", "user" }, { "content", text } } }, { "parent_tool_use_id", nullptr } };
         const std::string line = msg.dump(-1, ' ', false, json::error_handler_t::replace);
+
+        // claude.exe reads the persona only when it starts: if the player changed it, restart
+        // (the conversation is resumed) so the new persona applies to this message.
+        if (_alive && PersonaText() != _launchedPersona) {
+            logger::info("ClaudeBridge: persona changed, restarting Claude Code");
+            KillProcess();
+        }
 
         bool sent = false;
         for (int attempt = 0; attempt < 3 && !sent && !_quit; ++attempt) {

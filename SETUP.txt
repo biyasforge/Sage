@@ -36,9 +36,13 @@ In game: SKSE Menu Framework -> Sage -> Settings -> AI. Pick one:
     3. In Sage's settings choose "Claude Code".
 
  B) ChatGPT through Codex CLI (you have a ChatGPT plan)
-    1. Install Node.js (nodejs.org), then in PowerShell run:   npm install -g @openai/codex
-    2. Type:   codex   , sign in with your ChatGPT account, then close it.
-    3. In Sage's settings choose "ChatGPT (Codex CLI)".
+    1. Open PowerShell and run:   irm https://chatgpt.com/codex/install.ps1 | iex
+       (the official OpenAI installer, no Node.js needed)
+    2. Open a NEW PowerShell, type:   codex   , sign in with your ChatGPT account, then close it.
+    3. Close and reopen Vortex or MO2 (so they see the new program), then start the game.
+    4. In Sage's settings choose "ChatGPT (Codex CLI)".
+    Installed Codex with npm instead (npm install -g @openai/codex)? That also works, but needs
+    Node.js 22 or newer.
 
  C) Any AI with an API key (OpenAI, Google Gemini, Mistral, Groq, OpenRouter, or any
     OpenAI-compatible service)
@@ -61,23 +65,70 @@ In game: SKSE Menu Framework -> Sage -> Settings -> AI. Pick one:
     2. In Sage's settings choose "Built-in AI". The first answer takes longer while it loads.
     If the game stutters or Sage says the AI ran out of memory, turn off "Use graphics card".
 
-STEP 3 - Download a voice model (only for voice input)
-------------------------------------------------------
-Download ONE of these files:
-   base  (148 MB, fast, start with this):
-       https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
-   small (190 MB, more accurate with accents, a bit slower):
-       https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
-Put it in Documents\My Games\Skyrim Special Edition\Sage\models
-(create the folders if needed). For the small model, also type models\ggml-small-q5_1.bin in
-Settings > Voice input > "Model file" and click Load model.
+STEP 3 - Voice (optional)
+-------------------------
+Voice input (you speak, Sage listens): runs on your PC with a Whisper model.
+How well Sage understands you depends on the model you download: bigger models understand
+accents, names and other languages better, but Sage answers a little later.
+   In game: Settings -> Voice input, tick "Enable voice input", then press Download next to a
+   model and select it when it is installed:
+      Tiny            78 MB  fastest, often mishears names (slow PCs only)
+      Base           148 MB  fast, good for clear English or French   <- start here
+      Small          190 MB  more accurate, better with accents, about 2x slower
+      Medium         539 MB  much more accurate, several seconds per question
+      Large v3 Turbo 574 MB  most accurate in every language, slow (8+ core processors)
+   No internet in game? Run get-voice-model.bat, or download a file from
+   https://huggingface.co/ggerganov/whisper.cpp/tree/main and put it in
+   Documents\My Games\Skyrim Special Edition\Sage\models
+
+Voice output (Sage reads its answers aloud): pick an engine in Settings -> Voice output.
+How human Sage sounds depends on what you choose:
+   Windows voices   built in, free, instant, but sounds like a computer.
+   Natural voices   free and offline, sounds human (Kokoro voices, 54 voices in 8 languages).
+                    Install the optional file "Sage - Natural Voices" from the Sage page with
+                    your mod manager. Runs on the processor; the voice starts about a second
+                    after the answer. You can add other Kokoro or Piper voice models (from the
+                    sherpa-onnx project) to Documents\My Games\Skyrim Special Edition\Sage\voices
+   OpenAI voices    online, very natural, paid per use with an OpenAI API key. Also works with
+                    a free local voice server that copies OpenAI's API (e.g. Kokoro-FastAPI):
+                    type its address. OpenAI plans to retire these voice models on 6 Jan 2027.
+   ElevenLabs       online, the most natural and expressive, needs an ElevenLabs API key
+                    (small free monthly allowance). Paste a Voice ID from elevenlabs.io.
+Each built-in persona has its own matching voice (a deep voice for the Daedric Whisper, a bright
+one for the Fairy...). Sage uses it when your engine has it; turn this off with "Each persona
+uses its own voice" to always use the voice you picked.
+API keys are stored encrypted with your Windows account, never as plain text.
+Press "Test voice" to hear the result.
 
 STEP 4 - Play
 -------------
 - $ ("]" on QWERTY): open/close the chat window (type and press Enter).
 - Hold V: talk, release to send, once voice input is enabled in Settings.
 - Settings: open SKSE Menu Framework -> Sage -> Settings
-  (keys, model, persona name, what Sage calls you, voice, language, HUD...).
+  (keys, AI, persona, what Sage calls you, voice, language, HUD...).
+
+Personas
+--------
+Settings -> Persona -> pick who Sage is: Sage (the default calm advisor), Snarky Narrator,
+Fairy Guide, Jealous Waifu, Daedric Whisper, System (the "Ding!" system from web novels: it
+calls you Host and gives you missions), Dwemer Scholar, Loyal Companion or Plain Assistant.
+A new persona applies to your next message; the conversation is kept.
+Make your own:
+   1. Pick the persona closest to what you want, type a name, press "Save as my persona".
+   2. Press "Edit": Notepad opens. Describe who Sage is and how it talks, then save.
+      Example: You are the ghost of a pirate captain haunting {CALLME}'s amulet. You speak
+      like a sailor and are rude but loyal.
+   3. That's it: Sage uses it from your next message.
+Persona files are plain text in Documents\My Games\Skyrim Special Edition\Sage\personas,
+so you can share them. Add a line like "# voice: bm_george" to give your persona its own
+voice (a Natural voice name, an OpenAI voice, or "eleven:<voice id>"). You only write the character: Sage always adds its game rules (short
+spoken answers, game tools, console commands with Run / Cancel), so a persona cannot break them.
+
+Narrator mode
+-------------
+Settings -> Narrator mode: Sage speaks up on its own when something happens (a new place, a
+fight, a level-up), in the voice and style of your persona. It waits while you talk to it.
+Each narration is one AI request, so keep the pause long with a paid API or a usage limit.
 
 Try:
    "Report."                      - your current situation
@@ -96,11 +147,14 @@ Good to know
   credit, or nothing at all with a local model.
 - The first answer after loading a save takes a few seconds longer.
 - Sage remembers your conversation between sessions. "New conversation" in Settings
-  makes it forget (and applies persona changes).
+  makes it forget.
 - Files: Documents\My Games\Skyrim Special Edition\Sage\
       Sage.ini              settings
       chat_history.jsonl    your conversation
-      persona_custom.txt    (optional) write your own personality to fully replace Sage's
+      personas\            your own personas (see Personas). An old persona_custom.txt is
+                            moved here automatically as "My persona".
+      models\              voice input models
+      voices\              (optional) extra natural voice models
   Log: Documents\My Games\Skyrim Special Edition\SKSE\Sage.log
 - Privacy: Sage's game "senses" are only reachable from your own PC (127.0.0.1 with a
   random secret). What you ask, plus the game info Sage looks up (and screenshots, if
@@ -114,6 +168,11 @@ Troubleshooting
 - "refused the API key" / "does not know this model": check the key and model name in
   Settings -> AI and click "Test connection".
 - "Could not reach the local AI": start Ollama or LM Studio's server first.
+- Voice output says it fell back to the Windows voice: the reason is shown under "Test voice"
+  in Settings -> Voice output (missing download, API key refused, out of credit...).
 - Voice does nothing: check the microphone in Windows Settings -> Privacy -> Microphone
   ("Let desktop apps access your microphone"), and that the model file exists.
-- Anything else: turn on Debug logging in Settings and post Sage.log on the mod page.
+- Anything else: in Settings, turn on "Debug logging", make the problem happen again, then
+  press "Copy problem report" (bottom of Settings) and paste it (Ctrl+V) on the Sage page.
+  It contains your settings and the end of Sage.log; API keys and your Windows user name are
+  hidden, and your conversation is not included.
