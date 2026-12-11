@@ -36,7 +36,9 @@ namespace TtsProtocol {
     std::string CleanForSpeech(const std::string& a_text);
     // Splits an answer into sentences (merging very short ones, splitting very long ones at commas)
     // so the first sentence can play while the next is being made.
-    std::vector<std::string> SplitSentences(const std::string& a_text, std::size_t a_maxChars = 220);
+    // a_firstChars > 0: the first piece stays about that short (so speech starts quickly) and each next
+    // piece may be twice as long as the one before, up to a_maxChars.
+    std::vector<std::string> SplitSentences(const std::string& a_text, std::size_t a_maxChars = 220, std::size_t a_firstChars = 0);
 
     // The first persona voice hint that is in a_available (case-insensitive), or "".
     std::string PickHint(const std::vector<std::string>& a_hints, const std::vector<std::string>& a_available);

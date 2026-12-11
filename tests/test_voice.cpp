@@ -73,8 +73,15 @@ TEST_CASE("text is cleaned and split for speech") {
     CHECK(s[0] == "Answer: Yes. The draugr deathlord is level 40 and uses Unrelenting Force. Keep your distance! Use fire, it has 1.5 times weakness.");
     const auto g = SplitSentences("Hello Master. The bandit chief ahead is level 30 and carries a two-handed axe of fire damage. "
                                   "He is weak to frost, so use your Ice Spike, and keep the archers in sight on the left tower above you.");
-    REQUIRE(g.size() == 2);
-    CHECK(g[0].rfind("Hello Master. The bandit chief", 0) == 0);   // the greeting is never read alone
+    REQUIRE(g.size() == 1);
+    const auto f = SplitSentences("Hello Master. The bandit chief ahead is level 30 and carries a two-handed axe of fire damage. "
+                                  "He is weak to frost, so use your Ice Spike. Keep the archers in sight on the left tower above you. "
+                                  "Then loot the chest behind the throne, it holds the key to the cellar where the prisoners are kept.", 260, 90);
+    REQUIRE(f.size() >= 2);
+    CHECK(f[0].rfind("Hello Master. The bandit chief", 0) == 0);   // the greeting is never read alone
+    CHECK(f[0].size() < 110);                                       // the first piece is short: speech starts quickly
+    CHECK(f[1].size() > f[0].size());                               // later pieces are longer
+    for (auto& p : f) CHECK(p.size() <= 260);
 }
 
 TEST_CASE("line breaks do not make long pauses") {

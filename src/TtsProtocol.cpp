@@ -206,7 +206,7 @@ std::string TtsProtocol::CleanForSpeech(const std::string& a_text) {
     return Trim(collapsed);
 }
 
-std::vector<std::string> TtsProtocol::SplitSentences(const std::string& a_text, std::size_t a_maxChars) {
+std::vector<std::string> TtsProtocol::SplitSentences(const std::string& a_text, std::size_t a_maxChars, std::size_t a_firstChars) {
     std::vector<std::string> raw;
     std::string cur;
     for (std::size_t i = 0; i < a_text.size(); ++i) {
@@ -218,23 +218,27 @@ std::vector<std::string> TtsProtocol::SplitSentences(const std::string& a_text, 
     }
     if (auto t = Trim(cur); !t.empty()) raw.push_back(t);
 
-    // merge very short pieces ("Answer:", "Yes.") into the next one
-    std::vector<std::string> merged;
+    // Pieces grow: the first one is short so the voice starts at once, each next one may be twice
+    // as long (it is made while the one before plays). Very short pieces ("Hello Master.", "Answer:")
+    // are never read alone, so the voice does not stop after a greeting.
+    constexpr std::size_t kMinPiece = 30;
+    const std::size_t maxChars = std::max<std::size_t>(a_maxChars, 40);
+    std::size_t budget = a_firstChars ? std::min(a_firstChars, maxChars) : maxChars;
+    std::vector<std::string> out;
     std::string carry;
+    auto flush = [&] {
+        AddLong(out, carry, maxChars);
+        carry.clear();
+        budget = std::min(maxChars, budget * 2);
+    };
     for (auto& r : raw) {
+        if (carry.size() >= kMinPiece && carry.size() + 1 + r.size() > budget) flush();
         carry = carry.empty() ? r : carry + " " + r;
-        if (carry.size() >= 60) {   // long enough that voices do not pause after a greeting
-            merged.push_back(carry);
-            carry.clear();
-        }
     }
     if (!carry.empty()) {
-        if (!merged.empty() && merged.back().size() + carry.size() < a_maxChars) merged.back() += " " + carry;
-        else merged.push_back(carry);
+        if (carry.size() < kMinPiece && !out.empty() && out.back().size() + 1 + carry.size() <= maxChars) out.back() += " " + carry;
+        else flush();
     }
-
-    std::vector<std::string> out;
-    for (auto& m : merged) AddLong(out, m, std::max<std::size_t>(a_maxChars, 40));
     return out;
 }
 

@@ -112,7 +112,7 @@ TEST_CASE("persona voices: presets and persona files") {
     fs::remove_all(folder);
     fs::create_directories(folder);
     for (const auto& p : Persona::Presets()) CHECK_FALSE(Persona::VoiceHints(p.id, folder).empty());
-    CHECK(Persona::VoiceHints("sage", folder) == std::vector<std::string>{ "bm_george", "onyx", "male" });
+    CHECK(Persona::VoiceHints("sage", folder) == std::vector<std::string>{ "af_heart", "shimmer", "female" });
     CHECK(Persona::VoiceHints("unknown", folder) == Persona::VoiceHints("sage", folder));
     CHECK(Persona::FindPreset("waifu") != nullptr);
     CHECK(std::string(Persona::FindPreset("system")->character).find("Ding!") != std::string::npos);

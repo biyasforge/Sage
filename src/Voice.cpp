@@ -357,6 +357,10 @@ namespace {
             }
             if (chosen) tokenId = chosen->tokenId;
         }
+        // Changing the voice takes a moment, so only do it when it really changes.
+        static std::wstring applied = L"?";
+        if (tokenId == applied) return;
+        applied = tokenId;
         if (tokenId.empty()) {
             voice->SetVoice(nullptr);   // the Windows default voice
             return;
@@ -545,7 +549,7 @@ namespace {
 
     // Returns false if the chosen voice failed (the caller then uses the Windows voice).
     bool SpeakGenerated(const Config& a_cfg, TtsProtocol::Engine a_engine, const SpeechItem& a_item) {
-        const auto sentences = TtsProtocol::SplitSentences(TtsProtocol::CleanForSpeech(a_item.text), 260);
+        const auto sentences = TtsProtocol::SplitSentences(TtsProtocol::CleanForSpeech(a_item.text), 260, 90);
         bool any = false;
         for (const auto& sentence : sentences) {
             if (g_speechGen != a_item.generation || g_ttsQuit) return true;
@@ -568,6 +572,24 @@ namespace {
         return true;
     }
 
+    // Loads the natural voice model before the first answer, so the first answer is not late
+    // (loading takes a few seconds). Runs on the voice thread while it has nothing to say.
+    void WarmUp(std::string& a_warmed) {
+        const auto cfg = Config::Snapshot();
+        const std::string key = cfg.ttsEngine + "|" + cfg.naturalModel;
+        if (key == a_warmed) return;
+        a_warmed = key;
+        if (TtsProtocol::EngineFrom(cfg.ttsEngine) != TtsProtocol::Engine::Natural || !NaturalVoice::RuntimeInstalled()) return;
+        TtsProtocol::Pcm pcm;
+        std::string error;
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::uint64_t gen = g_speechGen;   // a new answer stops the warm-up
+        if (NaturalVoice::Synthesize(cfg.naturalModel, cfg.naturalVoice, "Hi.", 1.0f, cfg.naturalThreads, pcm, error,
+                [gen] { return g_ttsQuit.load() || g_speechGen != gen; }))
+            logger::info("Voice: natural voice ready in {} ms",
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    }
+
     void TtsThread() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         EnumerateVoices();
@@ -576,6 +598,7 @@ namespace {
             logger::warn("Voice: Windows text-to-speech is not available");
             voice = nullptr;
         }
+        std::string warmed;
         while (!g_ttsQuit) {
             SpeechItem item;
             {
@@ -588,7 +611,11 @@ namespace {
             }
             if (voice && g_ttsApply.exchange(false)) ApplySettings(voice);
             if (g_ttsStop.exchange(false) && voice) voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
-            if (item.text.empty() || item.generation != g_speechGen) continue;
+            if (item.text.empty()) {
+                WarmUp(warmed);
+                continue;
+            }
+            if (item.generation != g_speechGen) continue;
 
             const auto cfg = Config::Snapshot();
             const auto engine = TtsProtocol::EngineFrom(cfg.ttsEngine);
