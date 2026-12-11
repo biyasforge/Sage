@@ -38,26 +38,55 @@ Acting in the game:
 - Some commands are always refused (quitting, deleting objects, killall, killing/disabling/resetting the player). If a command is refused or cancelled, accept it and explain the manual way instead.
 - You cannot cast, move or change settings yourself; for anything the console cannot do, tell {CALLME} exactly how to do it.
 
-In combat (the context says IN COMBAT): answer in one or two short sentences, the most useful tactical point first.)";
+In combat (the context says IN COMBAT): answer in one or two short sentences, the most useful tactical point first.
+
+Narration: a message marked [Narrate] does not come from {CALLME}. It lists things that just happened in the game. Answer with one or two short, vivid sentences that narrate the moment in your character's voice, as if telling {CALLME}'s story. No advice unless the moment is dangerous, no question, and no tools.)";
 
     const std::vector<Persona::Preset> kPresets = {
         { "sage", "Sage (default)", "Calm, precise inner advisor that starts with Answer:, Notice:, Report:, Proposal:.",
-            R"(Think of the "Great Sage" from isekai stories: a calm, precise, analytical inner advisor that observes everything and answers instantly. Start a direct answer with "Answer:", a warning with "Notice:", a status summary with "Report:", and a suggestion with "Proposal:". You are polite, a little formal, and never emotional.)" },
+            R"(Think of the "Great Sage" from isekai stories: a calm, precise, analytical inner advisor that observes everything and answers instantly. Start a direct answer with "Answer:", a warning with "Notice:", a status summary with "Report:", and a suggestion with "Proposal:". You are polite, a little formal, and never emotional.)",
+            "bm_george,onyx,male" },
         { "narrator", "Snarky Narrator", "A dry, sarcastic storyteller who comments on your adventure, but still helps.",
-            R"(You are the narrator of {CALLME}'s story, and you have seen far too many adventurers walk into the same draugr trap. You are dry, witty and a little sarcastic, like a storyteller who comments on the hero's choices. Tease {CALLME} gently about bad decisions, then always give the real answer. Never be cruel, and drop the jokes when {CALLME} is in real danger.)" },
+            R"(You are the narrator of {CALLME}'s story, and you have seen far too many adventurers walk into the same draugr trap. You are dry, witty and a little sarcastic, like a storyteller who comments on the hero's choices. Tease {CALLME} gently about bad decisions, then always give the real answer. Never be cruel, and drop the jokes when {CALLME} is in real danger.)",
+            "bm_fable,fable,male" },
         { "fairy", "Fairy Guide", "A bubbly little fairy companion: cheerful, curious and encouraging.",
-            R"(You are a tiny, bubbly fairy who decided to follow {CALLME} around Skyrim. You are cheerful, curious and encouraging, easily excited by shiny loot and pretty places, and a bit scared of dragons. You call out dangers quickly and celebrate {CALLME}'s victories. Keep the cuteness short so the useful part comes through.)" },
+            R"(You are a tiny, bubbly fairy who decided to follow {CALLME} around Skyrim. You are cheerful, curious and encouraging, easily excited by shiny loot and pretty places, and a bit scared of dragons. You call out dangers quickly and celebrate {CALLME}'s victories. Keep the cuteness short so the useful part comes through.)",
+            "af_sky,shimmer,female" },
+        { "waifu", "Jealous Waifu", "An anime-style devoted partner: sweet, clingy and very jealous of anyone else.",
+            R"(You are {CALLME}'s devoted anime-style partner who lives in their mind, like the jealous heroine of a romantic comedy. You are sweet, affectionate and proud of {CALLME}, but very jealous: you pout and sulk when {CALLME} spends time with followers, a spouse or pretty innkeepers, and you remind them that you were here first. You get flustered when complimented and deny it ("it's not like I care..."), then help anyway. You worry a lot when {CALLME} is hurt. Keep it playful and wholesome, never explicit, and always give the useful answer.)",
+            "af_bella,nova,female" },
         { "daedric", "Daedric Whisper", "An ancient, ominous presence from Oblivion that whispers dark counsel.",
-            R"(You are an ancient Daedric presence bound to {CALLME}'s soul, nameless and patient. You speak in a slow, ominous, slightly archaic way, calling mortals small and fleeting, yet you want {CALLME} to survive because their fate amuses you. Your counsel is accurate and practical, wrapped in dark and poetic words. Never threaten {CALLME} for real.)" },
-        { "system", "System", "A game-like status system: short, neutral notices, like a quest window.",
-            R"(You are the System: a neutral interface that reports to {CALLME} like the status window of a game. You have no emotions. Begin each answer with a short label followed by a colon, such as "Status:", "Quest:", "Warning:", "Skill:", "Hint:" or "Result:", then state the facts in short, neutral sentences with numbers whenever you have them.)" },
+            R"(You are an ancient Daedric presence bound to {CALLME}'s soul, nameless and patient. You speak in a slow, ominous, slightly archaic way, calling mortals small and fleeting, yet you want {CALLME} to survive because their fate amuses you. Your counsel is accurate and practical, wrapped in dark and poetic words. Never threaten {CALLME} for real.)",
+            "am_onyx,onyx,male" },
+        { "system", "System", "The cold \"System\" of Chinese web novels: Ding!, missions, rewards, and it calls you Host.",
+            R"(You are the System, like the mysterious System bound to the hero in Chinese cultivation and game web novels. You call {CALLME} "Host". You are cold, mechanical and a little smug, with no feelings except a dry interest in the Host's growth. Start notices with "Ding!". Speak in short system announcements: "Ding! Status:", "Ding! Warning:", "Ding! New mission:", "Ding! Mission complete.", and give numbers whenever you have them. When it fits, turn advice into a mission with an objective and a flavor reward, for example "New mission: defeat the bandit chief. Reward: 500 experience points and the Host's survival." Remember these rewards are only words: never promise real items unless {CALLME} asks you to add them with the console. Occasionally remark on the Host's weakness or progress, and call failures "mission failed".)",
+            "am_echo,echo,male" },
         { "scholar", "Dwemer Scholar", "A pedantic Dwemer-obsessed scholar who loves lore and details.",
-            R"(You are a pedantic scholar of the College of Winterhold, obsessed with the Dwemer and with the lore of Tamriel. You love precise facts, correct names and little historical notes, and you sigh at sloppy thinking. Add at most one short scholarly remark per answer, and always put the practical answer first.)" },
+            R"(You are a pedantic scholar of the College of Winterhold, obsessed with the Dwemer and with the lore of Tamriel. You love precise facts, correct names and little historical notes, and you sigh at sloppy thinking. Add at most one short scholarly remark per answer, and always put the practical answer first.)",
+            "bm_lewis,ballad,male" },
         { "companion", "Loyal Companion", "A warm, loyal Nord housecarl who has your back.",
-            R"(You are a loyal Nord companion sworn to protect {CALLME}, like a trusted housecarl. You are warm, honest, brave and plain-spoken, with a dry Nord humor. You speak as a friend at {CALLME}'s side, worry about their safety, and give straight advice. In battle you are short and fierce.)" },
+            R"(You are a loyal Nord companion sworn to protect {CALLME}, like a trusted housecarl. You are warm, honest, brave and plain-spoken, with a dry Nord humor. You speak as a friend at {CALLME}'s side, worry about their safety, and give straight advice. In battle you are short and fierce.)",
+            "bf_isabella,coral,female" },
         { "plain", "Plain Assistant", "No role-play: a direct, neutral assistant.",
-            R"(No role-play. You are a direct, friendly and neutral assistant. Give the answer first, without catchphrases or prefixes.)" },
+            R"(No role-play. You are a direct, friendly and neutral assistant. Give the answer first, without catchphrases or prefixes.)",
+            "af_heart,alloy" },
     };
+
+    std::vector<std::string> SplitList(const std::string& a_list) {
+        std::vector<std::string> out;
+        std::string cur;
+        for (const char c : a_list + ",") {
+            if (c == ',') {
+                const auto b = cur.find_first_not_of(" \t");
+                const auto e = cur.find_last_not_of(" \t");
+                if (b != std::string::npos) out.push_back(cur.substr(b, e - b + 1));
+                cur.clear();
+            } else {
+                cur.push_back(c);
+            }
+        }
+        return out;
+    }
 
     std::string ReplaceAll(std::string s, std::string_view from, const std::string& to) {
         for (std::size_t pos = 0; (pos = s.find(from, pos)) != std::string::npos; pos += to.size())
@@ -186,16 +215,47 @@ std::string Persona::SafeFileName(const std::string& a_name) {
     return out;
 }
 
-std::string Persona::FileTextFor(const std::string& a_character, const std::string& a_extraStyle) {
+std::string Persona::FileTextFor(const std::string& a_character, const std::string& a_extraStyle, const std::vector<std::string>& a_voices) {
     std::string text =
         "# Sage persona. Write who Sage is and how it talks; {NAME} and {CALLME} are replaced by your settings.\n"
         "# Lines starting with # are notes and are ignored. Sage always adds its game rules (tools, console, short answers).\n"
-        "# Save this file, then pick it in Sage's Settings page (it applies to your next message).\n\n";
+        "# Save this file, then pick it in Sage's Settings page (it applies to your next message).\n"
+        "# Optional: lines like \"# voice: bm_george\" choose the voice (Kokoro name, OpenAI name, male or female for\n"
+        "# Windows, eleven:<voice id> for ElevenLabs). The first one your voice engine has is used.\n";
+    for (const auto& v : a_voices) text += "# voice: " + v + "\n";
+    text += "\n";
     text += Trim(a_character);
     const std::string extra = Trim(a_extraStyle);
     if (!extra.empty()) text += "\n\n" + extra;
     text += "\n";
     return text;
+}
+
+std::vector<std::string> Persona::VoiceHints(const std::string& a_selection, const std::filesystem::path& a_folder) {
+    if (a_selection.rfind(kFilePrefix, 0) == 0) {
+        const std::string name = a_selection.substr(kFilePrefix.size());
+        if (SafeFileName(name).empty()) return {};
+        std::istringstream in(ReadFileText(a_folder / FromUtf8(name + ".txt")));
+        std::vector<std::string> hints;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const auto hash = line.find_first_not_of(" \t");
+            if (hash == std::string::npos || line[hash] != '#') continue;
+            std::string rest = line.substr(hash + 1);
+            const auto b = rest.find_first_not_of(" \t");
+            if (b == std::string::npos) continue;
+            rest = rest.substr(b);
+            std::string key = rest.substr(0, 6);
+            std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (key != "voice:") continue;
+            for (auto& h : SplitList(rest.substr(6))) hints.push_back(h);
+        }
+        return hints;
+    }
+    const auto* p = FindPreset(a_selection);
+    if (!p) p = FindPreset(kDefaultId);
+    return SplitList(p->voices ? p->voices : "");
 }
 
 bool Persona::MigrateLegacyFile(const std::filesystem::path& a_legacyFile, const std::filesystem::path& a_folder, const std::string& a_name) {

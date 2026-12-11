@@ -69,9 +69,26 @@ TEST_CASE("speed from Sage's -10..10 rate") {
 TEST_CASE("text is cleaned and split for speech") {
     CHECK(CleanForSpeech("**Answer:** the `draugr`  is   weak to fire \xF0\x9F\x94\xA5.") == "Answer: the draugr is weak to fire .");
     const auto s = SplitSentences("Answer: Yes. The draugr deathlord is level 40 and uses Unrelenting Force. Keep your distance! Use fire, it has 1.5 times weakness.");
-    REQUIRE(s.size() == 2);
-    CHECK(s[0] == "Answer: Yes. The draugr deathlord is level 40 and uses Unrelenting Force.");
-    CHECK(s[1] == "Keep your distance! Use fire, it has 1.5 times weakness.");
+    REQUIRE(s.size() == 1);   // short answers are read in one go
+    CHECK(s[0] == "Answer: Yes. The draugr deathlord is level 40 and uses Unrelenting Force. Keep your distance! Use fire, it has 1.5 times weakness.");
+    const auto g = SplitSentences("Hello Master. The bandit chief ahead is level 30 and carries a two-handed axe of fire damage. "
+                                  "He is weak to frost, so use your Ice Spike, and keep the archers in sight on the left tower above you.");
+    REQUIRE(g.size() == 2);
+    CHECK(g[0].rfind("Hello Master. The bandit chief", 0) == 0);   // the greeting is never read alone
+}
+
+TEST_CASE("line breaks do not make long pauses") {
+    CHECK(CleanForSpeech("Hello Master\n\nThe road is clear.\nGo north") == "Hello Master. The road is clear. Go north");
+    CHECK(CleanForSpeech("Report:\n- Health 80.") == "Report: - Health 80.");
+}
+
+TEST_CASE("persona voice hints") {
+    CHECK(PickHint({ "bm_george", "onyx", "male" }, { "alloy", "Onyx" }) == "Onyx");
+    CHECK(PickHint({ "bm_george" }, { "alloy" }) == "");
+    CHECK(LooksLikeKokoroVoice("bm_george"));
+    CHECK_FALSE(LooksLikeKokoroVoice("onyx"));
+    CHECK(ElevenHint({ "male", "eleven:abc123" }) == "abc123");
+    CHECK(ElevenHint({ "eleven:" }) == "");
 }
 
 TEST_CASE("sentence splitting: long sentences, short tails, empty text") {
@@ -83,8 +100,8 @@ TEST_CASE("sentence splitting: long sentences, short tails, empty text") {
     const auto parts = SplitSentences(longText, 60);
     CHECK(parts.size() > 3);
     for (auto& p : parts) CHECK(p.size() <= 60);
-    const auto tail = SplitSentences("This is a sentence that is long enough. Yes.");
-    CHECK(tail == std::vector<std::string>{ "This is a sentence that is long enough. Yes." });
+    const auto tail = SplitSentences("This is a sentence that is long enough to stand on its own, really. Yes.");
+    CHECK(tail == std::vector<std::string>{ "This is a sentence that is long enough to stand on its own, really. Yes." });
 }
 
 TEST_CASE("OpenAI-compatible speech requests") {

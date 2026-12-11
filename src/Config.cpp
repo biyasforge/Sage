@@ -120,6 +120,12 @@ void Config::Load() {
     callMe = GetStr(ini, "Persona", "sCallMe", callMe);
     extraStyle = GetStr(ini, "Persona", "sExtraStyle", extraStyle);
 
+    narrator = ini.GetBoolValue("Narrator", "bNarrator", narrator);
+    narratorCooldown = static_cast<int>(ini.GetLongValue("Narrator", "iCooldownSeconds", narratorCooldown));
+    narratePlaces = ini.GetBoolValue("Narrator", "bPlaces", narratePlaces);
+    narrateFights = ini.GetBoolValue("Narrator", "bFights", narrateFights);
+    narrateProgress = ini.GetBoolValue("Narrator", "bProgress", narrateProgress);
+
     hudAnswers = ini.GetBoolValue("Display", "bHudAnswers", hudAnswers);
     hudMaxChars = static_cast<int>(ini.GetLongValue("Display", "iHudMaxChars", hudMaxChars));
 
@@ -132,6 +138,7 @@ void Config::Load() {
     whisperThreads = static_cast<int>(ini.GetLongValue("Voice", "iWhisperThreads", whisperThreads));
     speakAnswers = ini.GetBoolValue("Voice", "bSpeakAnswers", speakAnswers);
     ttsEngine = GetStr(ini, "Voice", "sTtsEngine", ttsEngine);
+    voiceFollowsPersona = ini.GetBoolValue("Voice", "bVoiceFollowsPersona", voiceFollowsPersona);
     ttsVoice = GetStr(ini, "Voice", "sTtsVoice", ttsVoice);
     ttsRate = static_cast<int>(ini.GetLongValue("Voice", "iTtsRate", ttsRate));
     ttsVolume = static_cast<int>(ini.GetLongValue("Voice", "iTtsVolume", ttsVolume));
@@ -155,6 +162,7 @@ void Config::Load() {
     debugLog = ini.GetBoolValue("Debug", "bDebugLog", debugLog);
 
     hudMaxChars = std::clamp(hudMaxChars, 40, 400);
+    narratorCooldown = std::clamp(narratorCooldown, 20, 900);
     whisperThreads = std::clamp(whisperThreads, 1, 16);
     ttsRate = std::clamp(ttsRate, -10, 10);
     ttsVolume = std::clamp(ttsVolume, 0, 100);
@@ -201,6 +209,12 @@ void Config::Save() const {
     ini.SetValue("Persona", "sCallMe", callMe.c_str(), "; how Sage addresses you");
     ini.SetValue("Persona", "sExtraStyle", extraStyle.c_str(), "; extra personality instructions (optional)");
 
+    ini.SetBoolValue("Narrator", "bNarrator", narrator, "; Sage narrates on its own when something happens (each narration is one AI request)");
+    ini.SetLongValue("Narrator", "iCooldownSeconds", narratorCooldown, "; at least this many seconds between two narrations (20-900)");
+    ini.SetBoolValue("Narrator", "bPlaces", narratePlaces, "; entering a new place");
+    ini.SetBoolValue("Narrator", "bFights", narrateFights, "; a fight starts, an enemy falls");
+    ini.SetBoolValue("Narrator", "bProgress", narrateProgress, "; level-ups, new spells, being knocked down");
+
     ini.SetBoolValue("Display", "bHudAnswers", hudAnswers, "; show answers on the HUD when the chat window is closed");
     ini.SetLongValue("Display", "iHudMaxChars", hudMaxChars);
 
@@ -215,6 +229,7 @@ void Config::Save() const {
     ini.SetBoolValue("Voice", "bSpeakAnswers", speakAnswers);
     ini.SetValue("Voice", "sTtsEngine", ttsEngine.c_str(),
         "; who reads answers aloud: windows (built in), natural (offline, needs the Sage - Natural Voices download), openai, elevenlabs");
+    ini.SetBoolValue("Voice", "bVoiceFollowsPersona", voiceFollowsPersona, "; each persona uses its own matching voice when your voice engine has it");
     ini.SetValue("Voice", "sTtsVoice", ttsVoice.c_str(), "; part of a Windows voice name, empty = default voice");
     ini.SetLongValue("Voice", "iTtsRate", ttsRate);
     ini.SetLongValue("Voice", "iTtsVolume", ttsVolume);

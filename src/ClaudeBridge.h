@@ -14,6 +14,7 @@ public:
     void Init() override;                // start the worker thread (once)
     void Warmup() override;              // start claude.exe early so the first answer is faster
     void Ask(std::string a_text, bool a_voice) override;
+    void Narrate(std::string a_request) override;
     void Stop() override;
     void NewConversation() override;
     void Restart() override;             // restart claude.exe (keeps the conversation)

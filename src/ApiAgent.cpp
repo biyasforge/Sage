@@ -93,6 +93,13 @@ void ApiAgent::Ask(std::string a_text, bool a_voice) {
     _cv.notify_all();
 }
 
+void ApiAgent::Narrate(std::string a_request) {
+    std::lock_guard l(_lock);
+    if (_busy || !_queue.empty()) return;   // the player's questions come first
+    _queue.push_back({ std::move(a_request), false });
+    _cv.notify_all();
+}
+
 void ApiAgent::Stop() {
     if (!_busy) return;
     ++_generation;

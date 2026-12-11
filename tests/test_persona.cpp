@@ -105,3 +105,28 @@ TEST_CASE("persona files: list, select, save and migrate") {
     CHECK_FALSE(Persona::MigrateLegacyFile(legacy, folder, "My old persona"));   // nothing left to move
     fs::remove_all(dir);
 }
+
+TEST_CASE("persona voices: presets and persona files") {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "sage_persona_voice_test";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    for (const auto& p : Persona::Presets()) CHECK_FALSE(Persona::VoiceHints(p.id, folder).empty());
+    CHECK(Persona::VoiceHints("sage", folder) == std::vector<std::string>{ "bm_george", "onyx", "male" });
+    CHECK(Persona::VoiceHints("unknown", folder) == Persona::VoiceHints("sage", folder));
+    CHECK(Persona::FindPreset("waifu") != nullptr);
+    CHECK(std::string(Persona::FindPreset("system")->character).find("Ding!") != std::string::npos);
+
+    { std::ofstream(folder / "Pirate.txt") << Persona::FileTextFor("You are a pirate.", "", { "am_puck", "ash" }); }
+    CHECK(Persona::VoiceHints("file:Pirate", folder) == std::vector<std::string>{ "am_puck", "ash" });
+    CHECK(Persona::CharacterFor("file:Pirate", folder) == "You are a pirate.");
+    { std::ofstream(folder / "Plain.txt") << Persona::FileTextFor("Plain.", ""); }
+    CHECK(Persona::VoiceHints("file:Plain", folder).empty());
+    { std::ofstream(folder / "Hand.txt") << "#Voice: male, eleven:abc123\nHi.\n"; }
+    CHECK(Persona::VoiceHints("file:Hand", folder) == std::vector<std::string>{ "male", "eleven:abc123" });
+    fs::remove_all(folder);
+}
+
+TEST_CASE("narration requests are explained in the rules") {
+    CHECK(Persona::Build("Sage", "Master", "", "x").find("[Narrate]") != std::string::npos);
+}

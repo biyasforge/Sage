@@ -9,6 +9,7 @@
 #include "Diagnostics.h"
 #include "GameTools.h"
 #include "Input.h"
+#include "Narrator.h"
 #include "NaturalVoice.h"
 #include "Persona.h"
 #include "SecretStore.h"
@@ -46,6 +47,7 @@ namespace {
         std::string text = g_input;
         g_input[0] = '\0';
         if (text.find_first_not_of(" \t\r\n") == std::string::npos) return;
+        Narrator::PlayerSpoke();
         Agents::Current().Ask(std::move(text), false);
         g_focusInput = true;
     }
@@ -311,7 +313,7 @@ namespace UI {
                 const bool existed = std::filesystem::exists(file, ec);
                 if (!existed) {
                     std::ofstream out(file, std::ios::binary | std::ios::trunc);
-                    out << Persona::FileTextFor(Persona::CharacterFor(cfg.persona, folder), cfg.extraStyle);
+                    out << Persona::FileTextFor(Persona::CharacterFor(cfg.persona, folder), cfg.extraStyle, Persona::VoiceHints(cfg.persona, folder));
                     cfg.extraStyle.clear();   // now part of the file
                 }
                 cfg.persona = std::string(Persona::kFilePrefix) + name;
@@ -465,6 +467,13 @@ namespace UI {
         }
         Help("How natural Sage sounds depends on the engine you pick and, for natural voices, on the model you download.");
         ImGui::TextWrapped("%s", TtsEngineNote(engine));
+        if (ImGui::Checkbox("Each persona uses its own voice", &cfg.voiceFollowsPersona)) {
+            changed = true;
+            Voice::ApplyVoiceSettings();
+        }
+        Help("Every built-in persona has a matching voice (for example a deep male voice for the Daedric Whisper, a bright one "
+             "for the Fairy). Sage uses it when your voice engine has it, otherwise the voice you pick below. "
+             "Your own personas can name voices with a line like \"# voice: bm_george\" in their file.");
 
         switch (engine) {
         case TtsProtocol::Engine::Windows:
@@ -568,6 +577,21 @@ namespace UI {
                 ImGui::TextWrapped("%s", status.c_str());
             }
         }
+    }
+
+    void RenderNarratorSection(Config& cfg, bool& changed) {
+        ImGui::SeparatorText("Narrator mode");
+        changed |= ImGui::Checkbox("Sage narrates your adventure", &cfg.narrator);
+        Help("Sage speaks up on its own when something happens, in the voice and style of your persona: "
+             "a new place, a fight, a level-up. It stays quiet while you talk to it and right after you asked something.");
+        if (!cfg.narrator) return;
+        ImGui::TextColored(kWarnColor, "Each narration is one AI request. With a paid API or a subscription limit, keep the pause long.");
+        if (ImGui::SliderInt("Pause between narrations (seconds)", &cfg.narratorCooldown, 20, 900)) changed = true;
+        changed |= ImGui::Checkbox("New places", &cfg.narratePlaces);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Fights", &cfg.narrateFights);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Level-ups and setbacks", &cfg.narrateProgress);
     }
 
     void RenderAiSection(Config& cfg, bool& changed) {
@@ -734,6 +758,7 @@ namespace UI {
 
         RenderVoiceInputSection(cfg, changed);
         RenderVoiceOutputSection(cfg, changed);
+        RenderNarratorSection(cfg, changed);
 
         ImGui::SeparatorText("Console commands");
         changed |= ImGui::Checkbox("Allow console commands", &cfg.allowConsole);

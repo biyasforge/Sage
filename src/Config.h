@@ -28,6 +28,13 @@ struct Config {
     std::string callMe = "Master";
     std::string extraStyle;          // extra instructions added to the persona
 
+    // [Narrator]  Sage speaks up on its own when something happens (each time is one AI request)
+    bool narrator = false;
+    int narratorCooldown = 90;       // seconds between two narrations
+    bool narratePlaces = true;       // entering a new place
+    bool narrateFights = true;       // a fight starts, an enemy falls
+    bool narrateProgress = true;     // level-ups, new spells, being knocked down
+
     // [Display]
     bool hudAnswers = true;          // show answers as HUD notifications when the window is closed
     int hudMaxChars = 160;
@@ -42,6 +49,7 @@ struct Config {
     std::string language = "auto";   // "auto", "en", "fr", ...
     int whisperThreads = 4;
     bool speakAnswers = true;
+    bool voiceFollowsPersona = true; // each persona picks its own voice when the engine has it
     std::string ttsEngine = "windows";   // windows, natural, openai, elevenlabs (TtsProtocol::Engine)
     std::string ttsVoice;            // Windows voice, empty = Windows default voice
     int ttsRate = 0;                 // -10 .. 10 (every engine)

@@ -183,6 +183,14 @@ std::string TtsProtocol::CleanForSpeech(const std::string& a_text) {
             continue;
         }
         if (c == '*' || c == '#' || c == '`' || c == '~' || c == '|' || c == '\r') continue;
+        if (c == '\n') {
+            // a paragraph break: end the sentence if needed, then just a space (no long pause)
+            std::size_t k = out.size();
+            while (k > 0 && out[k - 1] == ' ') --k;
+            if (k > 0 && std::string_view(".!?:;,").find(out[k - 1]) == std::string_view::npos) out.insert(k, ".");
+            out.push_back(' ');
+            continue;
+        }
         if (c == '_') {
             out.push_back(' ');
             continue;
@@ -192,7 +200,7 @@ std::string TtsProtocol::CleanForSpeech(const std::string& a_text) {
     // collapse runs of spaces, keep line breaks (they end sentences)
     std::string collapsed;
     for (const char ch : out) {
-        if (ch == ' ' && !collapsed.empty() && (collapsed.back() == ' ' || collapsed.back() == '\n')) continue;
+        if (ch == ' ' && !collapsed.empty() && collapsed.back() == ' ') continue;
         collapsed.push_back(ch);
     }
     return Trim(collapsed);
@@ -215,7 +223,7 @@ std::vector<std::string> TtsProtocol::SplitSentences(const std::string& a_text, 
     std::string carry;
     for (auto& r : raw) {
         carry = carry.empty() ? r : carry + " " + r;
-        if (carry.size() >= 25) {
+        if (carry.size() >= 60) {   // long enough that voices do not pause after a greeting
             merged.push_back(carry);
             carry.clear();
         }
@@ -228,6 +236,28 @@ std::vector<std::string> TtsProtocol::SplitSentences(const std::string& a_text, 
     std::vector<std::string> out;
     for (auto& m : merged) AddLong(out, m, std::max<std::size_t>(a_maxChars, 40));
     return out;
+}
+
+std::string TtsProtocol::PickHint(const std::vector<std::string>& a_hints, const std::vector<std::string>& a_available) {
+    auto lower = [](std::string x) {
+        std::transform(x.begin(), x.end(), x.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return x;
+    };
+    for (const auto& h : a_hints)
+        for (const auto& a : a_available)
+            if (lower(h) == lower(a)) return a;
+    return {};
+}
+
+bool TtsProtocol::LooksLikeKokoroVoice(const std::string& a_name) {
+    return a_name.size() > 3 && std::islower(static_cast<unsigned char>(a_name[0])) && std::islower(static_cast<unsigned char>(a_name[1])) &&
+           a_name[2] == '_';
+}
+
+std::string TtsProtocol::ElevenHint(const std::vector<std::string>& a_hints) {
+    for (const auto& h : a_hints)
+        if (h.rfind("eleven:", 0) == 0 && h.size() > 7) return h.substr(7);
+    return {};
 }
 
 std::string TtsProtocol::OpenAiSpeechUrl(const std::string& a_base) {

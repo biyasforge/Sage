@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "HttpClient.h"
 #include "NaturalVoice.h"
+#include "Persona.h"
 #include "SecretStore.h"
 #include "TtsProtocol.h"
 #include "VoiceCatalog.h"
@@ -232,7 +233,12 @@ namespace {
     std::atomic<bool> g_ttsApply{ true };
     std::atomic<bool> g_ttsQuit{ false };
     std::atomic<std::uint64_t> g_speechGen{ 0 };   // bumped by every new answer and by Stop: older audio is dropped
-    std::vector<std::pair<std::string, std::wstring>> g_voices;   // display name, token id
+    struct WinVoice {
+        std::string name;
+        std::wstring tokenId;
+        std::string gender;   // "male", "female" or ""
+    };
+    std::vector<WinVoice> g_voices;
     HttpCall g_ttsHttp;                                          // cloud voices (TTS thread only, Cancel from anywhere)
 
     std::mutex g_playLock;
@@ -264,8 +270,13 @@ namespace {
         L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices",   // newer, more natural Windows voices
     };
 
+    std::vector<std::string> PersonaVoiceHints(const Config& a_cfg) {
+        if (!a_cfg.voiceFollowsPersona) return {};
+        return Persona::VoiceHints(a_cfg.persona, Config::PersonasFolder());
+    }
+
     void EnumerateVoices() {
-        std::vector<std::pair<std::string, std::wstring>> found;
+        std::vector<WinVoice> found;
         for (auto* cat : kVoiceCategories) {
             ISpObjectTokenCategory* category = nullptr;
             if (FAILED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL, IID_ISpObjectTokenCategory, reinterpret_cast<void**>(&category))) || !category) continue;
@@ -279,9 +290,19 @@ namespace {
                     token->GetStringValue(nullptr, &desc);
                     if (id) {
                         std::string name = Narrow(desc ? desc : id);
+                        std::string gender;
+                        ISpDataKey* attrs = nullptr;
+                        if (SUCCEEDED(token->OpenKey(L"Attributes", &attrs)) && attrs) {
+                            LPWSTR g = nullptr;
+                            if (SUCCEEDED(attrs->GetStringValue(L"Gender", &g)) && g) {
+                                gender = LowerAscii(Narrow(g));
+                                CoTaskMemFree(g);
+                            }
+                            attrs->Release();
+                        }
                         bool dup = false;
-                        for (auto& v : found) dup = dup || v.first == name;
-                        if (!dup) found.emplace_back(name, id);
+                        for (auto& v : found) dup = dup || v.name == name;
+                        if (!dup) found.push_back({ name, id, gender });
                     }
                     if (id) CoTaskMemFree(id);
                     if (desc) CoTaskMemFree(desc);
@@ -300,18 +321,46 @@ namespace {
         const auto cfg = Config::Snapshot();
         voice->SetRate(cfg.ttsRate);
         voice->SetVolume(static_cast<USHORT>(cfg.ttsVolume));
-        if (cfg.ttsVoice.empty()) return;
         std::wstring tokenId;
         {
             std::lock_guard l(g_ttsLock);
             const std::string want = LowerAscii(cfg.ttsVoice);
-            for (auto& [name, id] : g_voices)
-                if (LowerAscii(name).find(want) != std::string::npos) {
-                    tokenId = id;
+            const WinVoice* chosen = nullptr;
+            for (auto& v : g_voices)
+                if (!want.empty() && LowerAscii(v.name).find(want) != std::string::npos) {
+                    chosen = &v;
                     break;
                 }
+            // The persona's voice: a Windows voice named in its hints, or one of the right gender
+            // (the voice chosen in Settings is kept when it already matches).
+            for (const auto& hint : PersonaVoiceHints(cfg)) {
+                const std::string h = LowerAscii(hint);
+                const WinVoice* match = nullptr;
+                if (h == "male" || h == "female") {
+                    if (chosen && chosen->gender == h) break;
+                    for (auto& v : g_voices)
+                        if (v.gender == h) {
+                            match = &v;
+                            break;
+                        }
+                } else {
+                    for (auto& v : g_voices)
+                        if (LowerAscii(v.name).find(h) != std::string::npos) {
+                            match = &v;
+                            break;
+                        }
+                }
+                if (match) {
+                    chosen = match;
+                    break;
+                }
+            }
+            if (chosen) tokenId = chosen->tokenId;
         }
-        if (tokenId.empty()) return;
+        if (tokenId.empty()) {
+            voice->SetVoice(nullptr);   // the Windows default voice
+            return;
+        }
         ISpObjectToken* token = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_SpObjectToken, nullptr, CLSCTX_ALL, IID_ISpObjectToken, reinterpret_cast<void**>(&token))) && token) {
             if (SUCCEEDED(token->SetId(nullptr, tokenId.c_str(), FALSE)))
@@ -320,52 +369,81 @@ namespace {
         }
     }
 
-    // ---- player for generated audio (waveOut)
-    void PlayOne(const TtsProtocol::Pcm& a_pcm, std::uint64_t a_gen) {
-        if (a_pcm.samples.empty() || a_pcm.sampleRate <= 0) return;
-        WAVEFORMATEX fmt{};
-        fmt.wFormatTag = WAVE_FORMAT_PCM;
-        fmt.nChannels = 1;
-        fmt.nSamplesPerSec = static_cast<DWORD>(a_pcm.sampleRate);
-        fmt.wBitsPerSample = 16;
-        fmt.nBlockAlign = 2;
-        fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * 2;
-        HWAVEOUT wo = nullptr;
-        if (waveOutOpen(&wo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
-            logger::warn("Voice: could not open the audio output");
-            return;
+    // ---- player for generated audio (waveOut). The device stays open between sentences of one
+    // answer, so they follow each other without a gap.
+    struct Output {
+        HWAVEOUT handle = nullptr;
+        int rate = 0;
+        void Close() {
+            if (handle) {
+                waveOutReset(handle);
+                waveOutClose(handle);
+            }
+            handle = nullptr;
+            rate = 0;
         }
+        bool Open(int a_rate) {
+            if (handle && rate == a_rate) return true;
+            Close();
+            WAVEFORMATEX fmt{};
+            fmt.wFormatTag = WAVE_FORMAT_PCM;
+            fmt.nChannels = 1;
+            fmt.nSamplesPerSec = static_cast<DWORD>(a_rate);
+            fmt.wBitsPerSample = 16;
+            fmt.nBlockAlign = 2;
+            fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * 2;
+            if (waveOutOpen(&handle, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+                handle = nullptr;
+                logger::warn("Voice: could not open the audio output");
+                return false;
+            }
+            rate = a_rate;
+            return true;
+        }
+    };
+
+    void PlayOne(Output& a_out, const TtsProtocol::Pcm& a_pcm, std::uint64_t a_gen) {
+        if (a_pcm.samples.empty() || a_pcm.sampleRate <= 0 || !a_out.Open(a_pcm.sampleRate)) return;
         WAVEHDR hdr{};
         hdr.lpData = reinterpret_cast<LPSTR>(const_cast<std::int16_t*>(a_pcm.samples.data()));
         hdr.dwBufferLength = static_cast<DWORD>(a_pcm.samples.size() * sizeof(std::int16_t));
-        waveOutPrepareHeader(wo, &hdr, sizeof(hdr));
-        waveOutWrite(wo, &hdr, sizeof(hdr));
+        waveOutPrepareHeader(a_out.handle, &hdr, sizeof(hdr));
+        waveOutWrite(a_out.handle, &hdr, sizeof(hdr));
         while (!(hdr.dwFlags & WHDR_DONE)) {
             if (g_speechGen != a_gen || g_ttsQuit) {
-                waveOutReset(wo);
+                waveOutReset(a_out.handle);   // stops and marks the buffer done
                 break;
             }
-            std::this_thread::sleep_for(15ms);
+            std::this_thread::sleep_for(10ms);
         }
-        waveOutReset(wo);
-        waveOutUnprepareHeader(wo, &hdr, sizeof(hdr));
-        waveOutClose(wo);
+        waveOutUnprepareHeader(a_out.handle, &hdr, sizeof(hdr));
     }
 
     void PlayerThread() {
+        Output out;
+        auto idleSince = std::chrono::steady_clock::now();
         while (!g_ttsQuit) {
             std::pair<TtsProtocol::Pcm, std::uint64_t> item;
+            bool got = false;
             {
                 std::unique_lock l(g_playLock);
-                g_playCv.wait_for(l, 200ms, [] { return g_ttsQuit || !g_playQueue.empty(); });
-                if (g_playQueue.empty()) continue;
-                item = std::move(g_playQueue.front());
-                g_playQueue.pop_front();
-                g_playerBusy = true;
+                g_playCv.wait_for(l, 100ms, [] { return g_ttsQuit || !g_playQueue.empty(); });
+                if (!g_playQueue.empty()) {
+                    item = std::move(g_playQueue.front());
+                    g_playQueue.pop_front();
+                    g_playerBusy = true;
+                    got = true;
+                }
             }
-            if (item.second == g_speechGen) PlayOne(item.first, item.second);
+            if (!got) {
+                if (out.handle && std::chrono::steady_clock::now() - idleSince > 2s) out.Close();   // free the device when idle
+                continue;
+            }
+            if (item.second == g_speechGen) PlayOne(out, item.first, item.second);
             g_playerBusy = false;
+            idleSince = std::chrono::steady_clock::now();
         }
+        out.Close();
     }
 
     void QueueAudio(TtsProtocol::Pcm a_pcm, std::uint64_t a_gen) {
@@ -385,10 +463,20 @@ namespace {
     bool MakeSpeech(const Config& a_cfg, TtsProtocol::Engine a_engine, const std::string& a_sentence, std::uint64_t a_gen,
         TtsProtocol::Pcm& a_out, std::string& a_error) {
         const float speed = TtsProtocol::SpeedFromRate(a_cfg.ttsRate);
+        const auto hints = PersonaVoiceHints(a_cfg);
         switch (a_engine) {
-        case TtsProtocol::Engine::Natural:
-            return NaturalVoice::Synthesize(a_cfg.naturalModel, a_cfg.naturalVoice, a_sentence, speed, a_cfg.naturalThreads, a_out, a_error,
+        case TtsProtocol::Engine::Natural: {
+            std::string speaker = a_cfg.naturalVoice;
+            if (!hints.empty()) {
+                for (const auto& m : NaturalVoice::Models()) {
+                    if (!a_cfg.naturalModel.empty() && m.Name() != a_cfg.naturalModel) continue;
+                    if (auto h = TtsProtocol::PickHint(hints, m.speakers); !h.empty()) speaker = h;
+                    break;
+                }
+            }
+            return NaturalVoice::Synthesize(a_cfg.naturalModel, speaker, a_sentence, speed, a_cfg.naturalThreads, a_out, a_error,
                 [a_gen] { return g_speechGen != a_gen || g_ttsQuit; });
+        }
         case TtsProtocol::Engine::OpenAI: {
             std::string key = SecretStore::Unprotect(a_cfg.openaiTtsKeyProtected);
             if (key.empty() && a_cfg.apiProvider == "OpenAI") key = SecretStore::Unprotect(a_cfg.apiKeyProtected);
@@ -399,8 +487,19 @@ namespace {
             }
             HttpCall::Headers h;
             if (!key.empty()) h.emplace_back("Authorization", "Bearer " + key);
+            std::string voiceName = a_cfg.openaiTtsVoice;
+            if (a_cfg.openaiTtsUrl.empty()) {
+                if (auto v = TtsProtocol::PickHint(hints, TtsProtocol::OpenAiVoices()); !v.empty()) voiceName = v;
+            } else if (TtsProtocol::LooksLikeKokoroVoice(voiceName)) {
+                // a local Kokoro server: use the persona's Kokoro voice
+                for (const auto& hint : hints)
+                    if (TtsProtocol::LooksLikeKokoroVoice(hint)) {
+                        voiceName = hint;
+                        break;
+                    }
+            }
             auto r = g_ttsHttp.PostJsonHeaders(url,
-                TtsProtocol::OpenAiSpeechBody(a_cfg.openaiTtsModel, a_cfg.openaiTtsVoice, a_sentence, speed, a_cfg.openaiTtsStyle), h, 60);
+                TtsProtocol::OpenAiSpeechBody(a_cfg.openaiTtsModel, voiceName, a_sentence, speed, a_cfg.openaiTtsStyle), h, 60);
             std::fill(key.begin(), key.end(), '\0');
             if (g_speechGen != a_gen) return false;
             if (!r.error.empty()) {
@@ -423,7 +522,8 @@ namespace {
                 a_error = "ElevenLabs needs an API key (Settings > Voice output).";
                 return false;
             }
-            auto r = g_ttsHttp.PostJsonHeaders(TtsProtocol::ElevenLabsUrl(a_cfg.elevenVoiceId),
+            const std::string personaVoice = TtsProtocol::ElevenHint(hints);
+            auto r = g_ttsHttp.PostJsonHeaders(TtsProtocol::ElevenLabsUrl(personaVoice.empty() ? a_cfg.elevenVoiceId : personaVoice),
                 TtsProtocol::ElevenLabsBody(a_sentence, a_cfg.elevenModel, speed), { { "xi-api-key", key } }, 60);
             std::fill(key.begin(), key.end(), '\0');
             if (g_speechGen != a_gen) return false;
@@ -445,7 +545,7 @@ namespace {
 
     // Returns false if the chosen voice failed (the caller then uses the Windows voice).
     bool SpeakGenerated(const Config& a_cfg, TtsProtocol::Engine a_engine, const SpeechItem& a_item) {
-        const auto sentences = TtsProtocol::SplitSentences(TtsProtocol::CleanForSpeech(a_item.text));
+        const auto sentences = TtsProtocol::SplitSentences(TtsProtocol::CleanForSpeech(a_item.text), 260);
         bool any = false;
         for (const auto& sentence : sentences) {
             if (g_speechGen != a_item.generation || g_ttsQuit) return true;
@@ -496,7 +596,10 @@ namespace {
                 if (voice) voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
                 if (SpeakGenerated(cfg, engine, item)) continue;
             }
-            if (voice) voice->Speak(Widen(item.text).c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
+            if (voice) {
+                ApplySettings(voice);   // the persona may have changed
+                voice->Speak(Widen(TtsProtocol::CleanForSpeech(item.text)).c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
+            }
         }
         if (voice) {
             voice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
@@ -606,7 +709,7 @@ namespace Voice {
     std::vector<std::string> ListVoices() {
         std::lock_guard l(g_ttsLock);
         std::vector<std::string> names;
-        for (auto& v : g_voices) names.push_back(v.first);
+        for (auto& v : g_voices) names.push_back(v.name);
         return names;
     }
 

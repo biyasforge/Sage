@@ -31,12 +31,19 @@ namespace TtsProtocol {
     // Sage's speed setting (-10..10) as a speed factor: 0 = 1.0, 10 = 2.0, -10 = 0.5.
     float SpeedFromRate(int a_rate);
 
-    // Removes what should not be read aloud (markdown marks, emoji-like symbols, [bracketed] notes)
-    // and turns "Answer:" style prefixes into a short pause.
+    // Removes what should not be read aloud (markdown marks, emoji-like symbols) and turns line breaks
+    // into plain sentence ends, so voices do not make long pauses between paragraphs.
     std::string CleanForSpeech(const std::string& a_text);
     // Splits an answer into sentences (merging very short ones, splitting very long ones at commas)
     // so the first sentence can play while the next is being made.
     std::vector<std::string> SplitSentences(const std::string& a_text, std::size_t a_maxChars = 220);
+
+    // The first persona voice hint that is in a_available (case-insensitive), or "".
+    std::string PickHint(const std::vector<std::string>& a_hints, const std::vector<std::string>& a_available);
+    // A Kokoro-style voice name ("bm_george"): what local OpenAI-compatible Kokoro servers accept.
+    bool LooksLikeKokoroVoice(const std::string& a_name);
+    // "eleven:<id>" hint -> "<id>", else "".
+    std::string ElevenHint(const std::vector<std::string>& a_hints);
 
     // ---- OpenAI-compatible speech (OpenAI itself, or a local server such as Kokoro-FastAPI)
     inline constexpr const char* kOpenAiDefaultBase = "https://api.openai.com/v1";

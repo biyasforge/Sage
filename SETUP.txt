@@ -94,6 +94,9 @@ How human Sage sounds depends on what you choose:
                     type its address. OpenAI plans to retire these voice models on 6 Jan 2027.
    ElevenLabs       online, the most natural and expressive, needs an ElevenLabs API key
                     (small free monthly allowance). Paste a Voice ID from elevenlabs.io.
+Each built-in persona has its own matching voice (a deep voice for the Daedric Whisper, a bright
+one for the Fairy...). Sage uses it when your engine has it; turn this off with "Each persona
+uses its own voice" to always use the voice you picked.
 API keys are stored encrypted with your Windows account, never as plain text.
 Press "Test voice" to hear the result.
 
@@ -107,7 +110,8 @@ STEP 4 - Play
 Personas
 --------
 Settings -> Persona -> pick who Sage is: Sage (the default calm advisor), Snarky Narrator,
-Fairy Guide, Daedric Whisper, System, Dwemer Scholar, Loyal Companion or Plain Assistant.
+Fairy Guide, Jealous Waifu, Daedric Whisper, System (the "Ding!" system from web novels: it
+calls you Host and gives you missions), Dwemer Scholar, Loyal Companion or Plain Assistant.
 A new persona applies to your next message; the conversation is kept.
 Make your own:
    1. Pick the persona closest to what you want, type a name, press "Save as my persona".
@@ -116,8 +120,15 @@ Make your own:
       like a sailor and are rude but loyal.
    3. That's it: Sage uses it from your next message.
 Persona files are plain text in Documents\My Games\Skyrim Special Edition\Sage\personas,
-so you can share them. You only write the character: Sage always adds its game rules (short
+so you can share them. Add a line like "# voice: bm_george" to give your persona its own
+voice (a Natural voice name, an OpenAI voice, or "eleven:<voice id>"). You only write the character: Sage always adds its game rules (short
 spoken answers, game tools, console commands with Run / Cancel), so a persona cannot break them.
+
+Narrator mode
+-------------
+Settings -> Narrator mode: Sage speaks up on its own when something happens (a new place, a
+fight, a level-up), in the voice and style of your persona. It waits while you talk to it.
+Each narration is one AI request, so keep the pause long with a paid API or a usage limit.
 
 Try:
    "Report."                      - your current situation

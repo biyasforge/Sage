@@ -18,6 +18,7 @@ namespace Persona {
         const char* label;       // shown in the Settings page
         const char* summary;     // one line for the Settings page
         const char* character;   // the character text
+        const char* voices;      // preferred voices, best first: Kokoro names, OpenAI names, "male"/"female" for Windows
     };
 
     const std::vector<Preset>& Presets();
@@ -48,7 +49,12 @@ namespace Persona {
     // A safe file name (no path characters), or "" if nothing usable is left.
     std::string SafeFileName(const std::string& a_name);
     // The text written by "Save as my persona": a short header, the character and the extra instructions.
-    std::string FileTextFor(const std::string& a_character, const std::string& a_extraStyle);
+    std::string FileTextFor(const std::string& a_character, const std::string& a_extraStyle, const std::vector<std::string>& a_voices = {});
+
+    // Preferred voices of a persona, best first. Presets have their own list; a persona file can name
+    // voices with lines like "# voice: bm_george" (Kokoro), "# voice: onyx" (OpenAI), "# voice: male"
+    // (Windows) or "# voice: eleven:<voice id>" (ElevenLabs). Each voice engine takes the first one it has.
+    std::vector<std::string> VoiceHints(const std::string& a_selection, const std::filesystem::path& a_folder);
 
     // Older versions used persona_custom.txt to replace the whole prompt (and lost the game rules).
     // Moves it to personas\<a_name>.txt (keeping a .bak copy of the old file). Returns true if it was moved.

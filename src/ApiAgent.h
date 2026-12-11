@@ -16,6 +16,7 @@ public:
     void Init() override;
     void Warmup() override;   // built-in AI: start loading the model in the background
     void Ask(std::string a_text, bool a_voice) override;
+    void Narrate(std::string a_request) override;
     void Stop() override;
     void NewConversation() override;
     void Restart() override;
