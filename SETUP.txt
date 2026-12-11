@@ -161,4 +161,7 @@ Troubleshooting
   in Settings -> Voice output (missing download, API key refused, out of credit...).
 - Voice does nothing: check the microphone in Windows Settings -> Privacy -> Microphone
   ("Let desktop apps access your microphone"), and that the model file exists.
-- Anything else: turn on Debug logging in Settings and post Sage.log on the mod page.
+- Anything else: in Settings, turn on "Debug logging", make the problem happen again, then
+  press "Copy problem report" (bottom of Settings) and paste it (Ctrl+V) on the Sage page.
+  It contains your settings and the end of Sage.log; API keys and your Windows user name are
+  hidden, and your conversation is not included.

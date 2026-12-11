@@ -48,6 +48,7 @@ void Chat::LoadHistory() {
 void Chat::Add(Role a_role, std::string a_text, bool a_voice) {
     Message m{ a_role, std::move(a_text), NowClock(), a_voice };
     const std::string text = m.text;
+    if (a_role == Role::System) logger::info("Shown to the player: {}", text);   // so Sage.log explains what went wrong
     {
         std::lock_guard l(_lock);
         if (a_role != Role::System) {

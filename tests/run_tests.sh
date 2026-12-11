@@ -4,6 +4,6 @@ set -e
 cd "$(dirname "$0")/.."
 JSON_INC="${JSON_INC:-/home/claude/ext/json/single_include}"
 pure=()
-for f in src/Persona.cpp src/ApiProtocol.cpp src/CodexProtocol.cpp src/BuiltinProtocol.cpp src/TtsProtocol.cpp src/VoiceCatalog.cpp; do [ -e "$f" ] && pure+=("$f"); done
+for f in src/Persona.cpp src/ApiProtocol.cpp src/CodexProtocol.cpp src/BuiltinProtocol.cpp src/TtsProtocol.cpp src/VoiceCatalog.cpp src/Report.cpp; do [ -e "$f" ] && pure+=("$f"); done
 ${CXX:-g++} -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -Isrc -Itests -I"$JSON_INC" tests/test_*.cpp "${pure[@]}" -o tests/sage_tests
 ./tests/sage_tests "$@"

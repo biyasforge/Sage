@@ -6,6 +6,7 @@
 #include "BuiltinServer.h"
 #include "WinUtil.h"
 #include "Config.h"
+#include "Diagnostics.h"
 #include "GameTools.h"
 #include "Input.h"
 #include "NaturalVoice.h"
@@ -705,6 +706,19 @@ namespace UI {
         Help("Forgets everything said so far.");
     }
 
+    std::string g_reportMessage;
+
+    void RenderHelpSection() {
+        ImGui::SeparatorText("Problems?");
+        if (ImGui::Button("Copy problem report")) g_reportMessage = Diagnostics::CopyReport();
+        Help("Copies your Sage settings and the end of Sage.log, so you can paste them on the Sage page when asking for help. "
+             "API keys and your Windows user name are hidden. Your conversation is not included, only Sage's error messages.");
+        ImGui::SameLine();
+        if (ImGui::Button("Open log folder")) WinUtil::OpenInShell(Diagnostics::LogFolder());
+        if (!g_reportMessage.empty()) ImGui::TextWrapped("%s", g_reportMessage.c_str());
+        ImGui::TextDisabled("Tip: turn on \"Debug logging\" below, make the problem happen again, then copy the report.");
+    }
+
     void __stdcall RenderSettings() {
         std::lock_guard lock(Config::Lock());
         auto& cfg = Config::Get();
@@ -733,6 +747,9 @@ namespace UI {
         changed |= ImGui::Checkbox("Allow Sage to look at the screen", &cfg.allowScreenshots);
         if (ImGui::SliderInt("Screenshot width", &cfg.screenshotMaxWidth, 640, 1920)) changed = true;
         changed |= ImGui::Checkbox("Debug logging (Sage.log)", &cfg.debugLog);
+        Help("Writes more details in Sage.log (commands sent to the AI, tool calls). Turn it on only while you look for a problem.");
+
+        RenderHelpSection();
 
         if (changed) cfg.Save();
         ImGui::Spacing();
