@@ -1,5 +1,7 @@
 #include "Config.h"
 
+#include "Persona.h"
+
 #include <SimpleIni.h>
 
 std::filesystem::path Config::SageFolder() {
@@ -12,6 +14,7 @@ std::filesystem::path Config::SageFolder() {
         std::error_code ec;
         std::filesystem::create_directories(p, ec);
         std::filesystem::create_directories(p / "models", ec);
+        std::filesystem::create_directories(p / "personas", ec);
         return p;
     }();
     return folder;
@@ -30,7 +33,38 @@ std::filesystem::path Config::WhisperModelPath() const {
     return SageFolder() / "models" / "ggml-base.bin";
 }
 
+std::filesystem::path Config::PersonasFolder() {
+    return SageFolder() / "personas";
+}
+
+std::string Config::SystemPrompt(const std::string& a_ai) const {
+    return Persona::Compose(Persona::CharacterFor(persona, PersonasFolder()), name, callMe, extraStyle, a_ai);
+}
+
 namespace {
+    // A short guide next to the persona files, so players know what to write.
+    void WritePersonaReadme() {
+        const auto path = Config::PersonasFolder() / "README.txt";
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec)) return;
+        std::ofstream out(path, std::ios::binary);
+        out << "Sage personas\r\n"
+               "=============\r\n\r\n"
+               "Each .txt file in this folder is a persona you can pick in Sage's Settings page (Persona).\r\n"
+               "This README is not a persona (files starting with _ and README.txt are ignored).\r\n\r\n"
+               "How to make one:\r\n"
+               "1. In the Settings page, pick the preset closest to what you want, then press \"Save as my persona\".\r\n"
+               "   Or create a new text file here, for example \"Pirate.txt\".\r\n"
+               "2. Write who Sage is and how it talks, in a few sentences. Example:\r\n"
+               "   You are the ghost of an old pirate captain haunting {CALLME}'s amulet. You speak like a sailor,\r\n"
+               "   call gold \"treasure\" and are rude but loyal.\r\n"
+               "3. {NAME} becomes the name set in Settings and {CALLME} how Sage addresses you.\r\n"
+               "   Lines starting with # are notes for you and are ignored.\r\n"
+               "4. Pick it in Settings. It applies to your next message, no new conversation needed.\r\n\r\n"
+               "You only write the character. Sage always adds its game rules (short spoken answers, game tools,\r\n"
+               "console commands with Run/Cancel), so your persona cannot break them.\r\n";
+    }
+
     std::string GetStr(CSimpleIniA& ini, const char* sec, const char* key, const std::string& def) {
         const char* v = ini.GetValue(sec, key, nullptr);
         return v ? std::string(v) : def;
@@ -55,6 +89,7 @@ namespace {
 
 void Config::Load() {
     std::lock_guard lock(Lock());
+    WritePersonaReadme();
     CSimpleIniA ini;
     ini.SetUnicode(true);
     const auto path = IniPath();
@@ -80,6 +115,7 @@ void Config::Load() {
     apiTools = ini.GetBoolValue("AI", "bTools", apiTools);
     builtinGpu = ini.GetBoolValue("AI", "bBuiltinUseGpu", builtinGpu);
 
+    persona = GetStr(ini, "Persona", "sPersona", persona);
     name = GetStr(ini, "Persona", "sName", name);
     callMe = GetStr(ini, "Persona", "sCallMe", callMe);
     extraStyle = GetStr(ini, "Persona", "sExtraStyle", extraStyle);
@@ -95,9 +131,21 @@ void Config::Load() {
     language = GetStr(ini, "Voice", "sLanguage", language);
     whisperThreads = static_cast<int>(ini.GetLongValue("Voice", "iWhisperThreads", whisperThreads));
     speakAnswers = ini.GetBoolValue("Voice", "bSpeakAnswers", speakAnswers);
+    ttsEngine = GetStr(ini, "Voice", "sTtsEngine", ttsEngine);
     ttsVoice = GetStr(ini, "Voice", "sTtsVoice", ttsVoice);
     ttsRate = static_cast<int>(ini.GetLongValue("Voice", "iTtsRate", ttsRate));
     ttsVolume = static_cast<int>(ini.GetLongValue("Voice", "iTtsVolume", ttsVolume));
+    naturalModel = GetStr(ini, "Voice", "sNaturalModel", naturalModel);
+    naturalVoice = GetStr(ini, "Voice", "sNaturalVoice", naturalVoice);
+    naturalThreads = static_cast<int>(ini.GetLongValue("Voice", "iNaturalThreads", naturalThreads));
+    openaiTtsUrl = GetStr(ini, "Voice", "sOpenAiTtsUrl", openaiTtsUrl);
+    openaiTtsModel = GetStr(ini, "Voice", "sOpenAiTtsModel", openaiTtsModel);
+    openaiTtsVoice = GetStr(ini, "Voice", "sOpenAiTtsVoice", openaiTtsVoice);
+    openaiTtsStyle = GetStr(ini, "Voice", "sOpenAiTtsStyle", openaiTtsStyle);
+    openaiTtsKeyProtected = GetStr(ini, "Voice", "sOpenAiTtsKeyProtected", openaiTtsKeyProtected);
+    elevenVoiceId = GetStr(ini, "Voice", "sElevenLabsVoiceId", elevenVoiceId);
+    elevenModel = GetStr(ini, "Voice", "sElevenLabsModel", elevenModel);
+    elevenKeyProtected = GetStr(ini, "Voice", "sElevenLabsKeyProtected", elevenKeyProtected);
 
     allowScreenshots = ini.GetBoolValue("Senses", "bAllowScreenshots", allowScreenshots);
     screenshotMaxWidth = static_cast<int>(ini.GetLongValue("Senses", "iScreenshotMaxWidth", screenshotMaxWidth));
@@ -110,9 +158,19 @@ void Config::Load() {
     whisperThreads = std::clamp(whisperThreads, 1, 16);
     ttsRate = std::clamp(ttsRate, -10, 10);
     ttsVolume = std::clamp(ttsVolume, 0, 100);
+    naturalThreads = std::clamp(naturalThreads, 1, 8);
     screenshotMaxWidth = std::clamp(screenshotMaxWidth, 320, 2560);
     if (model.empty()) model = "sonnet";
     if (language.empty()) language = "auto";
+    if (persona.empty()) persona = Persona::kDefaultId;
+
+    // Older versions: persona_custom.txt replaced the whole prompt, game rules included. Move it into
+    // personas\ (where Sage adds the rules) and keep using it.
+    if (Persona::MigrateLegacyFile(SageFolder() / "persona_custom.txt", PersonasFolder(), "My persona")) {
+        logger::info("Config: moved persona_custom.txt to personas\\My persona.txt");
+        if (persona == Persona::kDefaultId) persona = std::string(Persona::kFilePrefix) + "My persona";
+        Save();
+    }
 }
 
 void Config::Save() const {
@@ -137,6 +195,8 @@ void Config::Save() const {
     ini.SetBoolValue("AI", "bTools", apiTools, "; let the model use Sage's game tools (turn off for models that cannot use tools)");
     ini.SetBoolValue("AI", "bBuiltinUseGpu", builtinGpu, "; built-in AI: use the graphics card (false = processor only, slower but no video memory used)");
 
+    ini.SetValue("Persona", "sPersona", persona.c_str(),
+        "; sage, narrator, fairy, daedric, system, scholar, companion, plain, or file:<name> for personas\\<name>.txt");
     ini.SetValue("Persona", "sName", name.c_str());
     ini.SetValue("Persona", "sCallMe", callMe.c_str(), "; how Sage addresses you");
     ini.SetValue("Persona", "sExtraStyle", extraStyle.c_str(), "; extra personality instructions (optional)");
@@ -153,9 +213,22 @@ void Config::Save() const {
     ini.SetValue("Voice", "sLanguage", language.c_str(), "; auto, en, fr, de, ...");
     ini.SetLongValue("Voice", "iWhisperThreads", whisperThreads);
     ini.SetBoolValue("Voice", "bSpeakAnswers", speakAnswers);
+    ini.SetValue("Voice", "sTtsEngine", ttsEngine.c_str(),
+        "; who reads answers aloud: windows (built in), natural (offline, needs the Sage - Natural Voices download), openai, elevenlabs");
     ini.SetValue("Voice", "sTtsVoice", ttsVoice.c_str(), "; part of a Windows voice name, empty = default voice");
     ini.SetLongValue("Voice", "iTtsRate", ttsRate);
     ini.SetLongValue("Voice", "iTtsVolume", ttsVolume);
+    ini.SetValue("Voice", "sNaturalModel", naturalModel.c_str(), "; natural voices: model folder name, empty = the first one found");
+    ini.SetValue("Voice", "sNaturalVoice", naturalVoice.c_str(), "; natural voices: voice name, e.g. bm_george");
+    ini.SetLongValue("Voice", "iNaturalThreads", naturalThreads, "; processor threads for the natural voices (1-8)");
+    ini.SetValue("Voice", "sOpenAiTtsUrl", openaiTtsUrl.c_str(), "; empty = OpenAI, or a local OpenAI-compatible voice server, e.g. http://localhost:8880/v1");
+    ini.SetValue("Voice", "sOpenAiTtsModel", openaiTtsModel.c_str());
+    ini.SetValue("Voice", "sOpenAiTtsVoice", openaiTtsVoice.c_str());
+    ini.SetValue("Voice", "sOpenAiTtsStyle", openaiTtsStyle.c_str(), "; how the voice should speak (gpt-4o-mini-tts only)");
+    ini.SetValue("Voice", "sOpenAiTtsKeyProtected", openaiTtsKeyProtected.c_str(), "; encrypted. Set it in the Settings page.");
+    ini.SetValue("Voice", "sElevenLabsVoiceId", elevenVoiceId.c_str());
+    ini.SetValue("Voice", "sElevenLabsModel", elevenModel.c_str());
+    ini.SetValue("Voice", "sElevenLabsKeyProtected", elevenKeyProtected.c_str(), "; encrypted. Set it in the Settings page.");
 
     ini.SetBoolValue("Senses", "bAllowScreenshots", allowScreenshots, "; let Sage look at your screen when it helps");
     ini.SetLongValue("Senses", "iScreenshotMaxWidth", screenshotMaxWidth);

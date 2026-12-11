@@ -23,6 +23,7 @@ struct Config {
     bool builtinGpu = true;          // built-in AI: use the graphics card (off = processor only)
 
     // [Persona]
+    std::string persona = "sage";    // a preset id (Persona::Presets) or "file:<name>" for personas\<name>.txt
     std::string name = "Sage";
     std::string callMe = "Master";
     std::string extraStyle;          // extra instructions added to the persona
@@ -41,9 +42,21 @@ struct Config {
     std::string language = "auto";   // "auto", "en", "fr", ...
     int whisperThreads = 4;
     bool speakAnswers = true;
-    std::string ttsVoice;            // empty = Windows default voice
-    int ttsRate = 0;                 // -10 .. 10
-    int ttsVolume = 100;             // 0 .. 100
+    std::string ttsEngine = "windows";   // windows, natural, openai, elevenlabs (TtsProtocol::Engine)
+    std::string ttsVoice;            // Windows voice, empty = Windows default voice
+    int ttsRate = 0;                 // -10 .. 10 (every engine)
+    int ttsVolume = 100;             // 0 .. 100 (every engine)
+    std::string naturalModel;        // natural voices: model folder name, empty = the first one found
+    std::string naturalVoice;        // natural voices: speaker name, empty = the model's first
+    int naturalThreads = 2;          // processor threads for the natural voices
+    std::string openaiTtsUrl;        // empty = OpenAI; or a local OpenAI-compatible voice server
+    std::string openaiTtsModel = "gpt-4o-mini-tts";
+    std::string openaiTtsVoice = "onyx";
+    std::string openaiTtsStyle;      // how to speak (gpt-4o-mini-tts only)
+    std::string openaiTtsKeyProtected;   // DPAPI; empty = the "Any AI" OpenAI key if there is one
+    std::string elevenVoiceId = "JBFqnCBsd6RMkjVDRZzb";
+    std::string elevenModel = "eleven_flash_v2_5";
+    std::string elevenKeyProtected;  // DPAPI
 
     // [Senses]
     bool allowScreenshots = true;
@@ -78,4 +91,8 @@ struct Config {
     static std::filesystem::path SageFolder();
     static std::filesystem::path IniPath();
     std::filesystem::path WhisperModelPath() const;
+    // <Sage folder>/personas: the player's own persona files
+    static std::filesystem::path PersonasFolder();
+    // The full system prompt for the chosen persona. a_ai: how Sage names itself if asked.
+    std::string SystemPrompt(const std::string& a_ai) const;
 };

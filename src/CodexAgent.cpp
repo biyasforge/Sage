@@ -79,6 +79,22 @@ std::string CodexAgent::FindCodex(std::wstring& a_exe, std::wstring& a_prefixArg
         a_exe = p;
         return Narrow(p);
     }
+    // The official installer (chatgpt.com/codex/install.ps1) puts codex.exe here and adds it to the user PATH,
+    // but a game started from Vortex or MO2 that was already open still has the old PATH: look here directly.
+    if (auto local = EnvVar(L"LOCALAPPDATA"); !local.empty()) {
+        const auto exe = std::filesystem::path(local) / L"Programs" / L"OpenAI" / L"Codex" / L"bin" / L"codex.exe";
+        if (FileExists(exe)) {
+            a_exe = exe.wstring();
+            return Narrow(exe.wstring());
+        }
+    }
+    if (auto custom = EnvVar(L"CODEX_INSTALL_DIR"); !custom.empty()) {
+        const auto exe = std::filesystem::path(custom) / L"codex.exe";
+        if (FileExists(exe)) {
+            a_exe = exe.wstring();
+            return Narrow(exe.wstring());
+        }
+    }
     if (auto appdata = EnvVar(L"APPDATA"); !appdata.empty()) {
         const auto js = std::filesystem::path(appdata) / L"npm" / L"node_modules" / L"@openai" / L"codex" / L"bin" / L"codex.js";
         if (useJs(js)) return "npm: " + Narrow(js.wstring());
@@ -199,19 +215,25 @@ void CodexAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         return;
     }
     const auto cfg = Config::Snapshot();
+    // Codex reads AGENTS.md from its working folder when a conversation starts: that is Sage's persona.
+    const std::string persona = cfg.SystemPrompt("an OpenAI model through Codex");
     {
-        // Codex reads AGENTS.md from its working folder: that is Sage's persona.
-        const auto persona = Persona::WithCustomOverride(Persona::Build(cfg.name, cfg.callMe, cfg.extraStyle, "an OpenAI model through Codex"),
-            Config::SageFolder() / "persona_custom.txt");
         std::ofstream out(Folder() / "AGENTS.md", std::ios::binary | std::ios::trunc);
         out << persona
             << "\n\nWorking rules for this session: you are inside the game, not in a code project. Use only the tools of the \"sage\" "
                "MCP server to look at the game. Do not read, write or run anything in this folder.\n";
     }
-    const std::string prompt = std::format("[Context: {}]\n[{}] {}", GameTools::ContextSnapshot(), a_item.voice ? "Spoken" : "Typed", a_item.text);
+    std::string session = LoadSession();
+    std::string prompt = std::format("[Context: {}]\n[{}] {}", GameTools::ContextSnapshot(), a_item.voice ? "Spoken" : "Typed", a_item.text);
+    // A resumed conversation keeps the persona it started with: if the player changed it since, send the new one.
+    const auto sentFile = Folder() / "persona_sent.txt";
+    std::string personaTrimmed = persona;
+    while (!personaTrimmed.empty() && std::isspace(static_cast<unsigned char>(personaTrimmed.back()))) personaTrimmed.pop_back();
+    if (!session.empty() && ReadFileText(sentFile) != personaTrimmed)
+        prompt = "[The player changed your persona. From now on, follow these instructions instead of the earlier ones.]\n" + persona +
+                 "\n[End of the new persona.]\n\n" + prompt;
     if (_generation != a_generation) return;
 
-    std::string session = LoadSession();
     std::string launchError;
     RunResult r = RunCodex(session, prompt, a_generation, launchError);
     if (!r.started) {
@@ -227,6 +249,10 @@ void CodexAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         if (r.cancelled || _generation != a_generation) return;
     }
     if (!r.answer.empty()) {
+        {
+            std::ofstream out(sentFile, std::ios::binary | std::ios::trunc);
+            out << persona;
+        }
         Chat::Get().Add(Chat::Role::Sage, r.answer);
         if (onAnswer) onAnswer(r.answer);
         return;
@@ -244,8 +270,8 @@ CodexAgent::RunResult CodexAgent::RunCodex(const std::string& a_sessionId, const
     RunResult result;
     std::wstring exe, prefix;
     if (FindCodex(exe, prefix).empty()) {
-        a_launchError = "Codex was not found. Install it (npm install -g @openai/codex), run \"codex\" once to sign in with ChatGPT, "
-                        "or set sCodexPath in Sage.ini.";
+        a_launchError = "Codex was not found. Install it with the official installer (see the Sage guide), run \"codex\" once in a new "
+                        "PowerShell window to sign in with ChatGPT, then restart Vortex or MO2 and the game. Or set sCodexPath in Sage.ini.";
         return result;
     }
     const auto cfg = Config::Snapshot();

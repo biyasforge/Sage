@@ -20,5 +20,6 @@ The full license text is in LICENSE.txt. If it is missing, see
 
 Source code: https://github.com/biyasforge/Sage
 
-Sage is built with CommonLibSSE-NG (GPL-3.0-or-later), whisper.cpp (MIT) and
+Sage is built with CommonLibSSE-NG (GPL-3.0-or-later), whisper.cpp (MIT), the sherpa-onnx
+C API header (Apache-2.0, for the optional natural voices) and
 the SKSE Menu Framework header (MIT).

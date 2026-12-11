@@ -8,4 +8,5 @@ namespace WinUtil {
     std::wstring EnvVar(const wchar_t* a_name);
     std::wstring SearchPathFor(const wchar_t* a_file);   // "" if not on PATH
     bool FileExists(const std::filesystem::path& a_path);
+    void OpenInShell(const std::filesystem::path& a_path);   // opens a folder in Explorer or a file in its usual app
 }

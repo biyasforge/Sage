@@ -30,6 +30,7 @@ WARRANTY. See [LICENSE.txt](LICENSE.txt).
 - [CommonLibSSE-NG](https://github.com/alandtse/CommonLibVR) (GPL-3.0-or-later with exceptions)
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), offline speech recognition
 - [SKSE Menu Framework](include/LICENSE-SKSEMenuFramework.txt) header (MIT)
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) C API header (Apache-2.0), `include/sherpa-onnx`; the runtime and the Kokoro voice model (Apache-2.0) ship only in the optional "Sage - Natural Voices" download (`tools/make-natural-voices.bat`)
 - nlohmann/json, SimpleIni, spdlog, xbyak, DirectXTK, rapidcsv (via vcpkg, each under its own license)
 - fmt (MIT-style, used by spdlog), OpenVR headers (Valve, BSD-3-Clause) and hde64 (Vyacheslav Patkov, BSD-style), included through CommonLibSSE-NG / spdlog
 - `tools/builtin-ai`: notices for the optional Built-in AI (llama.cpp, MIT; Qwen model, Apache-2.0)

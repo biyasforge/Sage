@@ -76,6 +76,7 @@ target_link_libraries(
 		ole32
 		oleaut32
 		windowscodecs  # screenshot JPEG encoding
+		shell32      # open the personas / models folders
 )
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/pch.h)

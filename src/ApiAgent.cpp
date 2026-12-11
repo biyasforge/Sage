@@ -183,9 +183,7 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         return;
     }
 
-    const std::string system = Persona::WithCustomOverride(
-        Persona::Build(cfg.name, cfg.callMe, cfg.extraStyle, ep.identity),
-        Config::SageFolder() / "persona_custom.txt");
+    const std::string system = cfg.SystemPrompt(ep.identity);   // rebuilt every turn: persona changes apply at once
     const std::string context = GameTools::ContextSnapshot();
     if (Cancelled(a_generation)) return;
 

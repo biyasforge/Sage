@@ -41,6 +41,7 @@ private:
     void FinishTurn();
     std::string FindClaude(std::wstring& a_exe, std::wstring& a_prefixArgs);
     std::filesystem::path WritePersonaFile();
+    std::string PersonaText();
     std::filesystem::path WriteMcpConfig();
     std::string LoadSessionId();
     void SaveSessionId(const std::string& a_id);
@@ -67,6 +68,7 @@ private:
     std::atomic<bool> _resumeFailed{ false };
     std::atomic<bool> _gotInit{ false };
     bool _launchedWithResume = false;
+    std::string _launchedPersona;        // persona claude.exe was started with (worker thread only)
     std::chrono::steady_clock::time_point _launchTime{};
     std::mutex _stderrLock;
     std::deque<std::string> _stderrTail;

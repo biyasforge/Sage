@@ -1,6 +1,11 @@
 #include "Voice.h"
 #include "Chat.h"
 #include "Config.h"
+#include "HttpClient.h"
+#include "NaturalVoice.h"
+#include "SecretStore.h"
+#include "TtsProtocol.h"
+#include "VoiceCatalog.h"
 
 #include <windows.h>
 #include <mmsystem.h>
@@ -213,13 +218,46 @@ namespace {
     }
 
     // ======================================================================= text-to-speech
+    // Windows voices (SAPI) speak by themselves. The natural and cloud voices make audio that the
+    // player thread plays, one sentence at a time, so the first sentence starts while the next is made.
+    struct SpeechItem {
+        std::string text;
+        std::uint64_t generation = 0;
+    };
+
     std::mutex g_ttsLock;
     std::condition_variable g_ttsCv;
-    std::deque<std::wstring> g_ttsQueue;
+    std::deque<SpeechItem> g_ttsQueue;
     std::atomic<bool> g_ttsStop{ false };
     std::atomic<bool> g_ttsApply{ true };
     std::atomic<bool> g_ttsQuit{ false };
+    std::atomic<std::uint64_t> g_speechGen{ 0 };   // bumped by every new answer and by Stop: older audio is dropped
     std::vector<std::pair<std::string, std::wstring>> g_voices;   // display name, token id
+    HttpCall g_ttsHttp;                                          // cloud voices (TTS thread only, Cancel from anywhere)
+
+    std::mutex g_playLock;
+    std::condition_variable g_playCv;
+    std::deque<std::pair<TtsProtocol::Pcm, std::uint64_t>> g_playQueue;
+    std::atomic<bool> g_playerBusy{ false };
+
+    std::mutex g_ttsStatusLock;
+    std::string g_ttsStatus;
+    std::chrono::steady_clock::time_point g_lastTtsError{};
+
+    void SetTtsStatus(std::string a_s) {
+        std::lock_guard l(g_ttsStatusLock);
+        g_ttsStatus = std::move(a_s);
+    }
+
+    // Tells the player once in a while (not after every answer) why the chosen voice did not work.
+    void ReportTtsError(const std::string& a_error) {
+        logger::warn("Voice output: {}", a_error);
+        SetTtsStatus(a_error);
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_lastTtsError < std::chrono::minutes(2)) return;
+        g_lastTtsError = now;
+        Chat::Get().Add(Chat::Role::System, "Voice output: " + a_error + " Using the Windows voice for now.");
+    }
 
     const wchar_t* kVoiceCategories[] = {
         L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices",
@@ -282,38 +320,204 @@ namespace {
         }
     }
 
+    // ---- player for generated audio (waveOut)
+    void PlayOne(const TtsProtocol::Pcm& a_pcm, std::uint64_t a_gen) {
+        if (a_pcm.samples.empty() || a_pcm.sampleRate <= 0) return;
+        WAVEFORMATEX fmt{};
+        fmt.wFormatTag = WAVE_FORMAT_PCM;
+        fmt.nChannels = 1;
+        fmt.nSamplesPerSec = static_cast<DWORD>(a_pcm.sampleRate);
+        fmt.wBitsPerSample = 16;
+        fmt.nBlockAlign = 2;
+        fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * 2;
+        HWAVEOUT wo = nullptr;
+        if (waveOutOpen(&wo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+            logger::warn("Voice: could not open the audio output");
+            return;
+        }
+        WAVEHDR hdr{};
+        hdr.lpData = reinterpret_cast<LPSTR>(const_cast<std::int16_t*>(a_pcm.samples.data()));
+        hdr.dwBufferLength = static_cast<DWORD>(a_pcm.samples.size() * sizeof(std::int16_t));
+        waveOutPrepareHeader(wo, &hdr, sizeof(hdr));
+        waveOutWrite(wo, &hdr, sizeof(hdr));
+        while (!(hdr.dwFlags & WHDR_DONE)) {
+            if (g_speechGen != a_gen || g_ttsQuit) {
+                waveOutReset(wo);
+                break;
+            }
+            std::this_thread::sleep_for(15ms);
+        }
+        waveOutReset(wo);
+        waveOutUnprepareHeader(wo, &hdr, sizeof(hdr));
+        waveOutClose(wo);
+    }
+
+    void PlayerThread() {
+        while (!g_ttsQuit) {
+            std::pair<TtsProtocol::Pcm, std::uint64_t> item;
+            {
+                std::unique_lock l(g_playLock);
+                g_playCv.wait_for(l, 200ms, [] { return g_ttsQuit || !g_playQueue.empty(); });
+                if (g_playQueue.empty()) continue;
+                item = std::move(g_playQueue.front());
+                g_playQueue.pop_front();
+                g_playerBusy = true;
+            }
+            if (item.second == g_speechGen) PlayOne(item.first, item.second);
+            g_playerBusy = false;
+        }
+    }
+
+    void QueueAudio(TtsProtocol::Pcm a_pcm, std::uint64_t a_gen) {
+        if (a_gen != g_speechGen) return;
+        {
+            std::lock_guard l(g_playLock);
+            g_playQueue.emplace_back(std::move(a_pcm), a_gen);
+        }
+        g_playCv.notify_all();
+    }
+
+    // ---- the natural and cloud voices: text -> audio for one sentence
+    bool LooksLocal(const std::string& a_url) {
+        return a_url.find("://localhost") != std::string::npos || a_url.find("://127.0.0.1") != std::string::npos;
+    }
+
+    bool MakeSpeech(const Config& a_cfg, TtsProtocol::Engine a_engine, const std::string& a_sentence, std::uint64_t a_gen,
+        TtsProtocol::Pcm& a_out, std::string& a_error) {
+        const float speed = TtsProtocol::SpeedFromRate(a_cfg.ttsRate);
+        switch (a_engine) {
+        case TtsProtocol::Engine::Natural:
+            return NaturalVoice::Synthesize(a_cfg.naturalModel, a_cfg.naturalVoice, a_sentence, speed, a_cfg.naturalThreads, a_out, a_error,
+                [a_gen] { return g_speechGen != a_gen || g_ttsQuit; });
+        case TtsProtocol::Engine::OpenAI: {
+            std::string key = SecretStore::Unprotect(a_cfg.openaiTtsKeyProtected);
+            if (key.empty() && a_cfg.apiProvider == "OpenAI") key = SecretStore::Unprotect(a_cfg.apiKeyProtected);
+            const std::string url = TtsProtocol::OpenAiSpeechUrl(a_cfg.openaiTtsUrl);
+            if (key.empty() && !LooksLocal(url)) {
+                a_error = "OpenAI voices need an API key (Settings > Voice output).";
+                return false;
+            }
+            HttpCall::Headers h;
+            if (!key.empty()) h.emplace_back("Authorization", "Bearer " + key);
+            auto r = g_ttsHttp.PostJsonHeaders(url,
+                TtsProtocol::OpenAiSpeechBody(a_cfg.openaiTtsModel, a_cfg.openaiTtsVoice, a_sentence, speed, a_cfg.openaiTtsStyle), h, 60);
+            std::fill(key.begin(), key.end(), '\0');
+            if (g_speechGen != a_gen) return false;
+            if (!r.error.empty()) {
+                a_error = r.error;
+                return false;
+            }
+            if (r.status != 200) {
+                a_error = TtsProtocol::DescribeHttpError(r.status, r.body, LooksLocal(url) ? "The local voice server" : "OpenAI");
+                return false;
+            }
+            if (!TtsProtocol::ParseWav(r.body, a_out)) {
+                a_error = "The voice server did not send WAV audio.";
+                return false;
+            }
+            return true;
+        }
+        case TtsProtocol::Engine::ElevenLabs: {
+            std::string key = SecretStore::Unprotect(a_cfg.elevenKeyProtected);
+            if (key.empty()) {
+                a_error = "ElevenLabs needs an API key (Settings > Voice output).";
+                return false;
+            }
+            auto r = g_ttsHttp.PostJsonHeaders(TtsProtocol::ElevenLabsUrl(a_cfg.elevenVoiceId),
+                TtsProtocol::ElevenLabsBody(a_sentence, a_cfg.elevenModel, speed), { { "xi-api-key", key } }, 60);
+            std::fill(key.begin(), key.end(), '\0');
+            if (g_speechGen != a_gen) return false;
+            if (!r.error.empty()) {
+                a_error = r.error;
+                return false;
+            }
+            if (r.status != 200) {
+                a_error = TtsProtocol::DescribeHttpError(r.status, r.body, "ElevenLabs");
+                return false;
+            }
+            a_out = TtsProtocol::FromPcm16(r.body, TtsProtocol::kElevenSampleRate);
+            return true;
+        }
+        default:
+            return false;
+        }
+    }
+
+    // Returns false if the chosen voice failed (the caller then uses the Windows voice).
+    bool SpeakGenerated(const Config& a_cfg, TtsProtocol::Engine a_engine, const SpeechItem& a_item) {
+        const auto sentences = TtsProtocol::SplitSentences(TtsProtocol::CleanForSpeech(a_item.text));
+        bool any = false;
+        for (const auto& sentence : sentences) {
+            if (g_speechGen != a_item.generation || g_ttsQuit) return true;
+            TtsProtocol::Pcm pcm;
+            std::string error;
+            const auto t0 = std::chrono::steady_clock::now();
+            if (!MakeSpeech(a_cfg, a_engine, sentence, a_item.generation, pcm, error)) {
+                if (g_speechGen != a_item.generation) return true;   // stopped, not an error
+                ReportTtsError(error);
+                return any;   // nothing played yet: let Windows read the whole answer
+            }
+            if (a_cfg.debugLog)
+                logger::info("Voice: {:.1f}s of speech made in {} ms", pcm.Seconds(),
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+            TtsProtocol::ApplyVolume(pcm, a_cfg.ttsVolume);
+            QueueAudio(std::move(pcm), a_item.generation);
+            any = true;
+        }
+        SetTtsStatus("working");
+        return true;
+    }
+
     void TtsThread() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         EnumerateVoices();
         ISpVoice* voice = nullptr;
         if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, reinterpret_cast<void**>(&voice))) || !voice) {
             logger::warn("Voice: Windows text-to-speech is not available");
-            CoUninitialize();
-            return;
+            voice = nullptr;
         }
         while (!g_ttsQuit) {
-            std::wstring text;
+            SpeechItem item;
             {
                 std::unique_lock l(g_ttsLock);
                 g_ttsCv.wait_for(l, 200ms, [] { return g_ttsQuit || !g_ttsQueue.empty() || g_ttsStop || g_ttsApply; });
                 if (!g_ttsQueue.empty()) {
-                    text = std::move(g_ttsQueue.front());
+                    item = std::move(g_ttsQueue.front());
                     g_ttsQueue.pop_front();
                 }
             }
-            if (g_ttsApply.exchange(false)) ApplySettings(voice);
-            if (g_ttsStop.exchange(false)) voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
-            if (!text.empty()) voice->Speak(text.c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
+            if (voice && g_ttsApply.exchange(false)) ApplySettings(voice);
+            if (g_ttsStop.exchange(false) && voice) voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
+            if (item.text.empty() || item.generation != g_speechGen) continue;
+
+            const auto cfg = Config::Snapshot();
+            const auto engine = TtsProtocol::EngineFrom(cfg.ttsEngine);
+            if (engine != TtsProtocol::Engine::Windows) {
+                if (voice) voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
+                if (SpeakGenerated(cfg, engine, item)) continue;
+            }
+            if (voice) voice->Speak(Widen(item.text).c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
         }
-        voice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
-        voice->Release();
+        if (voice) {
+            voice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
+            voice->Release();
+        }
         CoUninitialize();
     }
+
+    // ======================================================================= model downloads
+    std::mutex g_dlLock;
+    std::string g_dlFile;          // being downloaded, "" = none
+    std::string g_dlMessage;       // last result
+    std::atomic<std::uint64_t> g_dlDone{ 0 };
+    std::atomic<std::uint64_t> g_dlTotal{ 0 };
+    HttpCall g_dlHttp;
 }
 
 namespace Voice {
     void Init() {
         std::thread(TtsThread).detach();
+        std::thread(PlayerThread).detach();
         if (Config::Get().voiceInput) LoadModelAsync();
     }
 
@@ -322,6 +526,14 @@ namespace Voice {
         std::thread([] {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             SetModelStatus("loading...");
+            {
+                // A different model may have been chosen: free the old one first.
+                std::lock_guard l(g_whisperLock);
+                if (g_whisper) {
+                    whisper_free(g_whisper);
+                    g_whisper = nullptr;
+                }
+            }
             EnsureModel();
             g_modelLoading = false;
         }).detach();
@@ -360,23 +572,30 @@ namespace Voice {
 
     bool IsListening() { return g_listening; }
 
-    void Speak(const std::string& a_text) {
-        if (!Config::Get().speakAnswers || a_text.empty()) return;
+    void Speak(const std::string& a_text, bool a_force) {
+        if ((!a_force && !Config::Get().speakAnswers) || a_text.empty()) return;
+        StopSpeaking();   // a new answer replaces the one being read
         {
             std::lock_guard l(g_ttsLock);
-            g_ttsQueue.clear();
-            g_ttsQueue.push_back(Widen(a_text));
+            g_ttsQueue.push_back({ a_text, g_speechGen.load() });
         }
         g_ttsCv.notify_all();
     }
 
     void StopSpeaking() {
+        ++g_speechGen;
         {
             std::lock_guard l(g_ttsLock);
             g_ttsQueue.clear();
         }
+        {
+            std::lock_guard l(g_playLock);
+            g_playQueue.clear();
+        }
+        g_ttsHttp.Cancel();
         g_ttsStop = true;
         g_ttsCv.notify_all();
+        g_playCv.notify_all();
     }
 
     void ApplyVoiceSettings() {
@@ -391,9 +610,64 @@ namespace Voice {
         return names;
     }
 
+    std::string VoiceOutputStatus() {
+        std::lock_guard l(g_ttsStatusLock);
+        return g_ttsStatus;
+    }
+
+    // ---- Whisper model downloads
+    std::filesystem::path ModelsFolder() { return Config::SageFolder() / "models"; }
+
+    bool ModelInstalled(const std::string& a_file) {
+        std::error_code ec;
+        const auto p = ModelsFolder() / a_file;
+        return std::filesystem::exists(p, ec) && std::filesystem::file_size(p, ec) > 1024 * 1024;
+    }
+
+    void DownloadModel(const std::string& a_file) {
+        const auto* entry = VoiceCatalog::FindWhisperModel(a_file);
+        if (!entry) return;
+        {
+            std::lock_guard l(g_dlLock);
+            if (!g_dlFile.empty()) return;   // one at a time
+            g_dlFile = entry->file;
+            g_dlMessage.clear();
+        }
+        g_dlDone = 0;
+        g_dlTotal = static_cast<std::uint64_t>(entry->sizeMb) * 1000 * 1000;
+        std::thread([file = std::string(entry->file)] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            logger::info("Voice: downloading {}", file);
+            const auto r = g_dlHttp.Download(VoiceCatalog::WhisperUrl(file), ModelsFolder() / file,
+                [](std::uint64_t a_done, std::uint64_t a_total) {
+                    g_dlDone = a_done;
+                    if (a_total > 0) g_dlTotal = a_total;
+                },
+                120);
+            std::string msg;
+            if (!r.error.empty()) msg = "Download failed: " + r.error;
+            else if (r.status != 200) msg = std::format("Download failed (error {}). Try again later, or use get-voice-model.bat.", r.status);
+            else msg = "Downloaded " + file + ". Select it and press \"Use this model\".";
+            logger::info("Voice: {}", msg);
+            std::lock_guard l(g_dlLock);
+            g_dlMessage = msg;
+            g_dlFile.clear();
+        }).detach();
+    }
+
+    void CancelDownload() { g_dlHttp.Cancel(); }
+
+    DownloadState Download() {
+        std::lock_guard l(g_dlLock);
+        return { g_dlFile, g_dlDone.load(), g_dlTotal.load(), g_dlMessage };
+    }
+
     void Shutdown() {
         g_listening = false;
         g_ttsQuit = true;
+        g_ttsHttp.Cancel();
+        g_dlHttp.Cancel();
         g_ttsCv.notify_all();
+        g_playCv.notify_all();
     }
 }
