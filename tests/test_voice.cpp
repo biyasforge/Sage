@@ -151,7 +151,6 @@ TEST_CASE("whisper catalog") {
     CHECK(recommended == 1);
     CHECK(VoiceCatalog::FindWhisperModel("ggml-base.bin") != nullptr);
     CHECK(VoiceCatalog::FindWhisperModel("nope.bin") == nullptr);
-    CHECK(VoiceCatalog::WhisperUrl("ggml-base.bin") == "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin");
 }
 
 TEST_CASE("natural voice folders are recognised") {

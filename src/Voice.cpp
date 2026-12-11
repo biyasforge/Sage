@@ -634,14 +634,6 @@ namespace {
         }
         CoUninitialize();
     }
-
-    // ======================================================================= model downloads
-    std::mutex g_dlLock;
-    std::string g_dlFile;          // being downloaded, "" = none
-    std::string g_dlMessage;       // last result
-    std::atomic<std::uint64_t> g_dlDone{ 0 };
-    std::atomic<std::uint64_t> g_dlTotal{ 0 };
-    HttpCall g_dlHttp;
 }
 
 namespace Voice {
@@ -745,7 +737,7 @@ namespace Voice {
         return g_ttsStatus;
     }
 
-    // ---- Whisper model downloads
+    // ---- Whisper models (the user downloads them; Sage never downloads files)
     std::filesystem::path ModelsFolder() { return Config::SageFolder() / "models"; }
 
     bool ModelInstalled(const std::string& a_file) {
@@ -754,49 +746,10 @@ namespace Voice {
         return std::filesystem::exists(p, ec) && std::filesystem::file_size(p, ec) > 1024 * 1024;
     }
 
-    void DownloadModel(const std::string& a_file) {
-        const auto* entry = VoiceCatalog::FindWhisperModel(a_file);
-        if (!entry) return;
-        {
-            std::lock_guard l(g_dlLock);
-            if (!g_dlFile.empty()) return;   // one at a time
-            g_dlFile = entry->file;
-            g_dlMessage.clear();
-        }
-        g_dlDone = 0;
-        g_dlTotal = static_cast<std::uint64_t>(entry->sizeMb) * 1000 * 1000;
-        std::thread([file = std::string(entry->file)] {
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-            logger::info("Voice: downloading {}", file);
-            const auto r = g_dlHttp.Download(VoiceCatalog::WhisperUrl(file), ModelsFolder() / file,
-                [](std::uint64_t a_done, std::uint64_t a_total) {
-                    g_dlDone = a_done;
-                    if (a_total > 0) g_dlTotal = a_total;
-                },
-                120);
-            std::string msg;
-            if (!r.error.empty()) msg = "Download failed: " + r.error;
-            else if (r.status != 200) msg = std::format("Download failed (error {}). Try again later, or use get-voice-model.bat.", r.status);
-            else msg = "Downloaded " + file + ". Select it and press \"Use this model\".";
-            logger::info("Voice: {}", msg);
-            std::lock_guard l(g_dlLock);
-            g_dlMessage = msg;
-            g_dlFile.clear();
-        }).detach();
-    }
-
-    void CancelDownload() { g_dlHttp.Cancel(); }
-
-    DownloadState Download() {
-        std::lock_guard l(g_dlLock);
-        return { g_dlFile, g_dlDone.load(), g_dlTotal.load(), g_dlMessage };
-    }
-
     void Shutdown() {
         g_listening = false;
         g_ttsQuit = true;
         g_ttsHttp.Cancel();
-        g_dlHttp.Cancel();
         g_ttsCv.notify_all();
         g_playCv.notify_all();
     }

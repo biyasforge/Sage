@@ -17,18 +17,9 @@ namespace Voice {
     // Called when the microphone starts recording (input thread).
     inline std::function<void()> onListenStart;
 
-    // Whisper model downloads (Settings > Voice input), into <Sage folder>\models
-    struct DownloadState {
-        std::string file;        // being downloaded, "" = none
-        std::uint64_t done = 0;
-        std::uint64_t total = 0;
-        std::string message;     // result of the last download
-    };
+    // Whisper models (Settings > Voice input): the user puts them in <Sage folder>\models
     std::filesystem::path ModelsFolder();
     bool ModelInstalled(const std::string& a_file);
-    void DownloadModel(const std::string& a_file);   // VoiceCatalog file name; one at a time, in the background
-    void CancelDownload();
-    DownloadState Download();
 
     // Text-to-speech. a_force: speak even if "Speak answers" is off (the Test button).
     void Speak(const std::string& a_text, bool a_force = false);

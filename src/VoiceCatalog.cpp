@@ -55,10 +55,6 @@ const VoiceCatalog::WhisperModel* VoiceCatalog::FindWhisperModel(const std::stri
     return nullptr;
 }
 
-std::string VoiceCatalog::WhisperUrl(const std::string& a_file) {
-    return "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + a_file;
-}
-
 std::string VoiceCatalog::NaturalModel::Name() const {
     return ToUtf8(folder.filename());
 }

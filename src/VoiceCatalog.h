@@ -18,7 +18,6 @@ namespace VoiceCatalog {
     };
     const std::vector<WhisperModel>& WhisperModels();
     const WhisperModel* FindWhisperModel(const std::string& a_file);
-    std::string WhisperUrl(const std::string& a_file);   // Hugging Face download address
 
     // ---- Voice output: natural offline voices (sherpa-onnx with Kokoro or Piper models)
     enum class NaturalKind { None, Kokoro, Piper };

@@ -45,32 +45,6 @@ HttpCall::Result HttpCall::PostJsonHeaders(const std::string& a_url, const std::
 
 HttpCall::Result HttpCall::Get(const std::string& a_url, int a_timeoutSec) { return Send(L"GET", a_url, {}, {}, true, a_timeoutSec); }
 
-HttpCall::Result HttpCall::Download(const std::string& a_url, const std::filesystem::path& a_file,
-    const std::function<void(std::uint64_t, std::uint64_t)>& a_progress, int a_timeoutSec) {
-    auto part = a_file;
-    part += L".part";
-    std::error_code ec;
-    std::filesystem::create_directories(a_file.parent_path(), ec);
-    Result r;
-    {
-        std::ofstream out(part, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            r.error = "Could not write " + a_file.filename().string() + " (is the folder read-only?).";
-            return r;
-        }
-        r = Send(L"GET", a_url, {}, {}, false, a_timeoutSec, &out, &a_progress);
-        out.flush();
-        if (r.error.empty() && !out) r.error = "Could not write the file. Is the disk full?";
-    }
-    if (r.error.empty() && r.status == 200) {
-        std::filesystem::remove(a_file, ec);
-        std::filesystem::rename(part, a_file, ec);
-        if (ec) r.error = "Could not rename the downloaded file: " + ec.message();
-    }
-    if (!r.error.empty() || r.status != 200) std::filesystem::remove(part, ec);
-    return r;
-}
-
 HttpCall::Result HttpCall::Send(const wchar_t* a_verb, const std::string& a_url, const std::string& a_body, const Headers& a_headers,
     bool a_json, int a_timeoutSec, std::ostream* a_sink, const std::function<void(std::uint64_t, std::uint64_t)>* a_progress) {
     Result res;

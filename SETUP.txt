@@ -68,18 +68,19 @@ In game: SKSE Menu Framework -> Sage -> Settings -> AI. Pick one:
 STEP 3 - Voice (optional)
 -------------------------
 Voice input (you speak, Sage listens): runs on your PC with a Whisper model.
-How well Sage understands you depends on the model you download: bigger models understand
+How well Sage understands you depends on the model you choose: bigger models understand
 accents, names and other languages better, but Sage answers a little later.
-   In game: Settings -> Voice input, tick "Enable voice input", then press Download next to a
-   model and select it when it is installed:
-      Tiny            78 MB  fastest, often mishears names (slow PCs only)
-      Base           148 MB  fast, good for clear English or French   <- start here
-      Small          190 MB  more accurate, better with accents, about 2x slower
-      Medium         539 MB  much more accurate, several seconds per question
-      Large v3 Turbo 574 MB  most accurate in every language, slow (8+ core processors)
-   No internet in game? Run get-voice-model.bat, or download a file from
-   https://huggingface.co/ggerganov/whisper.cpp/tree/main and put it in
-   Documents\My Games\Skyrim Special Edition\Sage\models
+   1. Open https://huggingface.co/ggerganov/whisper.cpp/tree/main in your browser and download
+      ONE of these files (click the file, then "download"):
+      ggml-tiny.bin                  78 MB  fastest, often mishears names (slow PCs only)
+      ggml-base.bin                 148 MB  fast, good for clear English or French   <- start here
+      ggml-small-q5_1.bin           190 MB  more accurate, better with accents, about 2x slower
+      ggml-medium-q5_0.bin          539 MB  much more accurate, several seconds per question
+      ggml-large-v3-turbo-q5_0.bin  574 MB  most accurate in every language, slow (8+ core CPUs)
+   2. Put the file in Documents\My Games\Skyrim Special Edition\Sage\models
+      (in game: Settings -> Voice input -> "Open models folder" opens it for you).
+   3. In game: Settings -> Voice input, tick "Enable voice input" and select the model.
+   Sage never downloads files by itself: you stay in control of every file on your PC.
 
 Voice output (Sage reads its answers aloud): pick an engine in Settings -> Voice output.
 How human Sage sounds depends on what you choose:

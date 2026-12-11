@@ -18,10 +18,6 @@ public:
     Result PostJsonHeaders(const std::string& a_url, const std::string& a_body, const Headers& a_headers, int a_timeoutSec);
     // Plain GET (health checks).
     Result Get(const std::string& a_url, int a_timeoutSec);
-    // Downloads a (large) file: written to <a_file>.part, renamed to a_file when complete.
-    // a_progress(received, total) is called from this thread; total is 0 when the server does not say.
-    Result Download(const std::string& a_url, const std::filesystem::path& a_file,
-        const std::function<void(std::uint64_t, std::uint64_t)>& a_progress, int a_timeoutSec);
     void Cancel();
 
 private:

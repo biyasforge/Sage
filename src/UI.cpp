@@ -348,12 +348,13 @@ namespace UI {
             changed = true;
             if (cfg.voiceInput) Voice::LoadModelAsync();
         }
-        ImGui::TextWrapped("How well Sage understands you depends on the model you download. Bigger models understand accents, "
+        ImGui::TextWrapped("How well Sage understands you depends on the model you choose. Bigger models understand accents, "
                            "names and other languages better, but take longer before Sage answers. They run on the processor, "
                            "so the graphics card stays free for the game.");
+        ImGui::TextWrapped("Get a model file from huggingface.co/ggerganov/whisper.cpp (Files tab) and put it in the models "
+                           "folder (button below). SETUP.txt explains it step by step.");
 
         const auto current = cfg.WhisperModelPath().filename().string();
-        const auto dl = Voice::Download();
         for (const auto& m : VoiceCatalog::WhisperModels()) {
             ImGui::PushID(m.file);
             const bool installed = Voice::ModelInstalled(m.file);
@@ -366,25 +367,13 @@ namespace UI {
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (dl.file == m.file) {
-                const float frac = dl.total > 0 ? static_cast<float>(static_cast<double>(dl.done) / static_cast<double>(dl.total)) : 0.0f;
-                const std::string overlay = std::format("{} / {} MB", dl.done / 1000000, dl.total / 1000000);
-                ImGui::ProgressBar(std::min(frac, 1.0f), ImVec2{ ImGui::GetFontSize() * 10.0f, 0 }, overlay.c_str());
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Cancel")) Voice::CancelDownload();
-            } else if (installed) {
-                ImGui::TextDisabled("installed");
-            } else {
-                ImGui::BeginDisabled(!dl.file.empty());
-                if (ImGui::SmallButton("Download")) Voice::DownloadModel(m.file);
-                ImGui::EndDisabled();
-            }
+            if (installed) ImGui::TextDisabled("installed");
+            else ImGui::TextDisabled("not installed");
             ImGui::Indent();
-            ImGui::TextDisabled("%s", m.notes);
+            ImGui::TextDisabled("file %s - %s", m.file, m.notes);
             ImGui::Unindent();
             ImGui::PopID();
         }
-        if (!dl.message.empty()) ImGui::TextWrapped("%s", dl.message.c_str());
         ImGui::TextWrapped("Model: %s", Voice::ModelStatus().c_str());
         if (InputWithHint("Other model file##SageWhisperFile", "optional, e.g. models\\ggml-small.en.bin", cfg.whisperModel, 400)) changed = true;
         Help("Any whisper.cpp model works (.bin). Put it in the models folder and type its name here. "
