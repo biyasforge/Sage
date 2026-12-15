@@ -31,7 +31,7 @@ ApiAgent::Endpoint ApiAgent::ResolveEndpoint(bool a_start) {
         e.timeoutSec = 300;
         e.historyBudget = 8000;    // the small model has a 16k-token window: persona + tools + history must fit
         e.toolResultMax = 3000;
-        e.small = true;
+        e.smallModel = true;
         if (!server.Installed()) {
             e.problem = "The Built-in AI is not installed. Download the optional file \"Sage - Built-in AI\" from the Sage page on Nexus.";
             return e;
@@ -52,7 +52,7 @@ ApiAgent::Endpoint ApiAgent::ResolveEndpoint(bool a_start) {
     e.key = SecretStore::Unprotect(cfg.apiKeyProtected);
     const bool needsKey = preset ? preset->needsKey && preset->name != "Custom" : false;
     e.identity = "the AI model " + e.model + " from " + e.provider;
-    e.small = cfg.apiSmallModel;
+    e.smallModel = cfg.apiSmallModel;
     if (base.empty()) e.problem = "Set the AI address in Settings > AI (or pick a provider).";
     else if (e.model.empty()) e.problem = "Type a model name in Settings > AI (for example gpt-4.1-mini, gemini-2.5-flash or llama3.1).";
     else if (needsKey && e.key.empty()) e.problem = "Add your " + e.provider + " API key in Settings > AI.";
@@ -194,7 +194,7 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
 
     const std::string context = GameTools::ContextSnapshot();   // also refreshes the character name for the bio
     // Rebuilt every turn: persona and bio changes apply at once.
-    const std::string system = ep.small ? cfg.SystemPromptSmall(ep.identity) : cfg.SystemPrompt(ep.identity);
+    const std::string system = ep.smallModel ? cfg.SystemPromptSmall(ep.identity) : cfg.SystemPrompt(ep.identity);
     if (Cancelled(a_generation)) return;
 
     const std::string modelKey = ep.provider + "|" + ep.model;
@@ -211,7 +211,7 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
     for (const auto& t : GameTools::All()) {
         if (t.name == "look_at_screen" && (!cfg.allowScreenshots || !cfg.apiVision || cfg.engine == Engine::Builtin)) continue;
         // Small models choose better from fewer tools: leave out the expert ones.
-        if (ep.small && (t.name == "read_mod_settings" || t.name == "find_global_variables" || t.name == "list_installed_mods" ||
+        if (ep.smallModel && (t.name == "read_mod_settings" || t.name == "find_global_variables" || t.name == "list_installed_mods" ||
                             t.name == "get_actor_values"))
             continue;
         tools.push_back({ t.name, t.description, t.inputSchema });
@@ -232,7 +232,7 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
             turns.insert(turns.end(), _history.begin(), _history.end());
         }
         turns = ApiProtocol::Trim(turns, ep.historyBudget);
-        if (ep.small) {
+        if (ep.smallModel) {
             // Only the newest question keeps its [Context] line: small models copy old ones into their answers.
             std::size_t lastUser = turns.size();
             for (std::size_t i = turns.size(); i-- > 0;)
@@ -298,8 +298,8 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         }
 
         if (reply->calls.empty()) {
-            std::string text = ep.small ? ApiProtocol::StripEcho(reply->text) : reply->text;
-            if (ep.small && useTools && !narrating && !nudged && !ranCommand &&
+            std::string text = ep.smallModel ? ApiProtocol::StripEcho(reply->text) : reply->text;
+            if (ep.smallModel && useTools && !narrating && !nudged && !ranCommand &&
                 (ApiProtocol::PromisesAction(text) || (!usedTools && ApiProtocol::AsksAboutGame(a_item.text)))) {
                 logger::info("ApiAgent: the model answered without the tool it needed, reminding it once: {}", ApiProtocol::Clip(text, 200));
                 nudged = true;

@@ -1,16 +1,22 @@
 # Sage Built-in AI tool-call test. Starts llama-server like Sage does and sends each request body N times.
 param(
   [Parameter(Mandatory=$true)][string]$BuiltinDir,   # folder with llama-server.exe and the .gguf
-  [string]$BodiesDir = "$PSScriptRoot\cases",
-  [string]$OutDir = "$PSScriptRoot\results",
+  [string]$BodiesDir = "",
+  [string]$OutDir = "",
   [int]$Runs = 3,
   [string]$Ngl = "auto"
 )
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param() defaults.
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $BodiesDir) { $BodiesDir = Join-Path $here "cases" }
+if (-not $OutDir) { $OutDir = Join-Path $here "results" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $exe = Join-Path $BuiltinDir "llama-server.exe"
 $model = Get-ChildItem $BuiltinDir -Filter *.gguf | Where-Object { $_.Name -notmatch "mmproj" } | Sort-Object Length -Descending | Select-Object -First 1
+$ErrorActionPreference = "Continue"   # --version prints to stderr
 & $exe --version 2>&1 | Out-File "$OutDir\llama-version.txt"
+$ErrorActionPreference = "Stop"
 $port = 8799
 $sargs = @("-m", "`"$($model.FullName)`"", "--host", "127.0.0.1", "--port", "$port", "-c", "16384", "--jinja", "-ngl", $Ngl)
 $p = Start-Process -FilePath $exe -ArgumentList $sargs -PassThru -WindowStyle Hidden -RedirectStandardError "$OutDir\server-stderr.txt" -RedirectStandardOutput "$OutDir\server-stdout.txt"

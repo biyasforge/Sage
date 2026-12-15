@@ -45,7 +45,7 @@ private:
         std::size_t historyBudget = 24000;   // characters of conversation sent per request
         std::size_t toolResultMax = 6000;    // characters kept from each tool result
         bool builtin = false;
-        bool small = false;     // small local model: short tool-first instructions, retries when it only promises an action
+        bool smallModel = false;     // small local model: short tool-first instructions, retries when it only promises an action
     };
 
     // a_start: for the built-in AI, start the server and wait until it is ready (worker threads only).
