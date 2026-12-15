@@ -124,6 +124,23 @@ so you can share them. Add a line like "# voice: bm_george" to give your persona
 voice (a Natural voice name, an OpenAI voice, or "eleven:<voice id>"). You only write the character: Sage always adds its game rules (short
 spoken answers, game tools, console commands with Run / Cancel), so a persona cannot break them.
 
+Your character
+--------------
+Settings -> My character. Load a save first: the bio belongs to that character, one file per
+character name.
+"Start from" gives you a ready-made bio (Honorable Nord, Imperial Legionnaire, Shadow Thief,
+Assassin of the Night Mother, College Scholar, Secret Necromancer, Vampire Hunter, Pious
+Paladin) or the bio of one of your other characters. Change what you like and press Save.
+Or write it yourself: who they are, what they believe, who they side with, what they would
+never do. "Paste" pastes a bio you wrote somewhere else.
+Sage then answers like it knows your character. Tick "Decision helper" and Sage also chimes in
+when an NPC gives you a quest choice: which answer fits your character, in a line or two.
+Bios are plain text in Documents\My Games\Skyrim Special Edition\Sage\characters.
+
+Small local models (Ollama, LM Studio): tick "Small model mode" in Settings -> AI. Sage then
+gives the model shorter, tool-first instructions so it checks your game instead of guessing.
+The Built-in AI always uses this mode.
+
 Narrator mode
 -------------
 Settings -> Narrator mode: Sage speaks up on its own when something happens (a new place, a

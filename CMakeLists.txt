@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
 	Sage
-	VERSION 1.2.0
+	VERSION 1.3.0
 	LANGUAGES C CXX
 )
 
@@ -21,7 +21,16 @@ set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(WHISPER_SDL2 OFF CACHE BOOL "" FORCE)
 set(WHISPER_CURL OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)        # no vcomp140.dll dependency
-set(GGML_NATIVE ON CACHE BOOL "" FORCE)         # use this PC's CPU features (AVX2 etc.)
+# Build for AVX2 (every Intel/AMD CPU since about 2013), NOT for the CPU of the PC that builds Sage:
+# GGML_NATIVE would also use AVX-VNNI or AVX-512 when the build PC has them, and voice input would then
+# crash with "illegal instruction" on players' older CPUs.
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_AVX ON CACHE BOOL "" FORCE)
+set(GGML_AVX2 ON CACHE BOOL "" FORCE)
+set(GGML_FMA ON CACHE BOOL "" FORCE)
+set(GGML_F16C ON CACHE BOOL "" FORCE)
+set(GGML_AVX_VNNI OFF CACHE BOOL "" FORCE)
+set(GGML_AVX512 OFF CACHE BOOL "" FORCE)
 set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
 add_subdirectory(extern/whisper.cpp EXCLUDE_FROM_ALL)
 

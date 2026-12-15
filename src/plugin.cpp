@@ -19,6 +19,7 @@
 #include "Chat.h"
 #include "Agent.h"
 #include "Config.h"
+#include "Dialogue.h"
 #include "EventLog.h"
 #include "GameTools.h"
 #include "Input.h"
@@ -87,7 +88,6 @@ namespace {
 
         Chat::Get().LoadHistory();
         EventLog::Get().Register();
-        Screenshot::Install();
 
         McpServer::Get().onToolCall = [](const std::string& a_tool) {
             std::string name = a_tool;
@@ -111,6 +111,7 @@ namespace {
         Input::Get().Register();
         Input::InstallTypingGuard();
         Narrator::Start();
+        Dialogue::Start();
         logger::info("Sage ready");
     }
 
@@ -121,12 +122,15 @@ namespace {
             break;
         case SKSE::MessagingInterface::kPreLoadGame:
             GameTools::SetGameLoaded(false);
+            Config::SetPlayerName({});
             break;
         case SKSE::MessagingInterface::kNewGame:
         case SKSE::MessagingInterface::kPostLoadGame:
             GameTools::SetGameLoaded(true);
+            if (auto* player = RE::PlayerCharacter::GetSingleton()) Config::SetPlayerName(player->GetName() ? player->GetName() : "");
             EventLog::Get().Clear();
             Narrator::Clear();
+            Dialogue::Clear();
             EventLog::Get().Add(a_msg->type == SKSE::MessagingInterface::kNewGame ? "A new game started" : "A saved game was loaded");
             if (Config::Get().startWithGame) Agents::Current().Warmup();
             break;

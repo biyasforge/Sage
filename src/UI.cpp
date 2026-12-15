@@ -11,6 +11,7 @@
 #include "Input.h"
 #include "Narrator.h"
 #include "NaturalVoice.h"
+#include "Character.h"
 #include "Persona.h"
 #include "SecretStore.h"
 #include "TtsProtocol.h"
@@ -337,6 +338,109 @@ namespace UI {
         if (ImGui::Button("Open personas folder##SagePersonaFolder")) WinUtil::OpenInShell(Config::PersonasFolder());
         Help("Every .txt file in this folder is a persona. README.txt there explains how to write one. You can also share persona files with friends.");
         if (!g_personaMessage.empty()) ImGui::TextWrapped("%s", g_personaMessage.c_str());
+    }
+
+
+    // ---- Settings > My character: the bio of the character being played (characters\<name>.txt).
+    std::vector<char> g_bio(16 * 1024, '\0');
+    std::string g_bioFor;            // the character whose bio is in the box
+    std::string g_bioMessage;
+    std::vector<std::string> g_bioFiles;
+    std::chrono::steady_clock::time_point g_bioFilesTime{};
+
+    void SetBioText(const std::string& a_text) {
+        std::fill(g_bio.begin(), g_bio.end(), '\0');
+        std::memcpy(g_bio.data(), a_text.data(), std::min(a_text.size(), g_bio.size() - 1));
+    }
+
+    std::string ReadBioFile(const std::string& a_name) {
+        const auto path = Character::FileFor(Config::CharactersFolder(), a_name);
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return {};
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF) text.erase(0, 3);   // BOM
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    }
+
+    void RenderCharacterSection(Config& cfg, bool& changed) {
+        ImGui::SeparatorText("My character");
+        changed |= ImGui::Checkbox("Sage knows my character's bio##SageBio", &cfg.characterBio);
+        Help("Write who you play: race, principles, politics, your stance on the big quests. Sage reads it before every answer so its "
+             "advice fits your roleplay. Each character has its own bio, picked by the character's name.");
+        if (!cfg.characterBio) return;
+        const std::string who = Config::PlayerName();
+        if (who.empty()) {
+            ImGui::TextDisabled("Load a save to write the bio of that character.");
+            return;
+        }
+        if (who != g_bioFor) {   // another character was loaded
+            g_bioFor = who;
+            const auto text = ReadBioFile(who);
+            SetBioText(text.empty() ? Character::Template() : text);
+            g_bioMessage.clear();
+        }
+        ImGui::Text("Bio of %s", who.c_str());
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_bioFilesTime > std::chrono::seconds(2)) {
+            g_bioFiles = Character::ListFiles(Config::CharactersFolder());
+            g_bioFilesTime = now;
+        }
+        if (ImGui::BeginCombo("Start from##SageBioFrom", "pick a ready-made bio or another character's")) {
+            for (const auto& p : Character::Presets()) {
+                if (ImGui::Selectable((std::string(p.label) + "##SageBioPreset").c_str(), false)) {
+                    SetBioText(p.text);
+                    g_bioMessage = std::string("Copied \"") + p.label + "\". Change what you like, then press Save.";
+                }
+            }
+            bool header = false;
+            for (const auto& f : g_bioFiles) {
+                if (Character::FileStem(who) == f) continue;
+                if (!header) {
+                    ImGui::SeparatorText("My other characters");
+                    header = true;
+                }
+                if (ImGui::Selectable((f + "##SageBioFile").c_str(), false)) {
+                    SetBioText(ReadBioFile(f));
+                    g_bioMessage = "Copied the bio of " + f + ". Change what you like, then press Save.";
+                }
+            }
+            if (ImGui::Selectable("Empty layout##SageBioTemplate", false)) SetBioText(Character::Template());
+            ImGui::EndCombo();
+        }
+        Help("Replaces the text in the box below (nothing is saved until you press Save).");
+        ImGui::InputTextMultiline("##SageBioText", g_bio.data(), g_bio.size(), ImVec2(-1.0f, ImGui::GetTextLineHeight() * 16.0f), 0, nullptr, nullptr);
+        if (ImGui::Button("Save##SageBioSave")) {
+            const bool ok = Character::Save(Config::CharactersFolder(), who, g_bio.data());
+            g_bioMessage = ok ? (Character::Load(Config::CharactersFolder(), who).empty() ? "Saved, but the bio is still empty: Sage ignores it until you write something."
+                                                                                           : "Saved. Sage uses it from your next message.")
+                              : "Could not save the file (see Sage.log).";
+            g_bioFilesTime = {};
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Paste##SageBioPaste")) {
+            if (const char* clip = ImGui::GetClipboardText(); clip && *clip) {
+                std::string text = clip;
+                text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+                SetBioText(text);
+                g_bioMessage = "Pasted. Press Save to keep it.";
+            }
+        }
+        Help("Replaces the box with the text you copied (Ctrl+C) somewhere else, e.g. a bio written in a text editor or on a website.");
+        ImGui::SameLine();
+        if (ImGui::Button("Undo changes##SageBioReload")) {
+            const auto text = ReadBioFile(who);
+            SetBioText(text.empty() ? Character::Template() : text);
+            g_bioMessage.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Open folder##SageBioFolder")) WinUtil::OpenInShell(Config::CharactersFolder());
+        if (!g_bioMessage.empty()) ImGui::TextWrapped("%s", g_bioMessage.c_str());
+
+        changed |= ImGui::Checkbox("Decision helper: suggest an option at quest choices##SageDecision", &cfg.decisionHelper);
+        Help("When a dialogue choice of a quest comes up, Sage says in a sentence which option fits your character and why. "
+             "Ordinary chatter, shops and radiant jobs are skipped. Only for characters with a bio. Each suggestion is one AI request.");
     }
 
     // ---- Settings > Voice input / Voice output
@@ -698,6 +802,9 @@ namespace UI {
             changed |= ImGui::Checkbox("Model can see images##SageVision", &cfg.apiVision);
             Help("Turn on only for models that accept pictures; Sage can then send screenshots.");
             changed |= ImGui::Checkbox("Use game tools##SageTools", &cfg.apiTools);
+            changed |= ImGui::Checkbox("Small model mode##SageSmallModel", &cfg.apiSmallModel);
+            Help("For small local models (about 3 to 14 billion parameters, e.g. in Ollama or LM Studio): Sage sends short, tool-first "
+                 "instructions with examples and asks again when the model only says what it will do. Leave off for big online models.");
             Help("Lets the model look up anything in your game. Turn off for small models that cannot use tools (function calling).");
 
             ImGui::BeginDisabled(g_testRunning.load());
@@ -751,6 +858,8 @@ namespace UI {
         RenderAiSection(cfg, changed);
 
         RenderPersonaSection(cfg, changed);
+
+        RenderCharacterSection(cfg, changed);
 
         ImGui::SeparatorText("Keys");
         KeyButton("Open/close chat:", cfg.chatKey, "##chatkey");

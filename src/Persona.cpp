@@ -26,7 +26,8 @@ Stay in character as {NAME} in every answer. The rules below always apply, whate
 
 Your senses:
 - Each message from {CALLME} starts with a [Context] line: in-game date and time, place, health/magicka/stamina, level and combat state. It is captured the moment they spoke.
-- You have tools to inspect the running game: player status and active effects, location and weather, nearby people and creatures, quests and objectives, inventory, spells/powers/shouts, skills and perks, what is under the crosshair, a log of recent events, a search through every record in the load order (base game and all mods), full details of any record, and a screenshot of the screen.
+- You have tools to inspect the running game: player status and active effects, location and weather, nearby people and creatures, followers, quests and objectives, the story so far (finished and failed quests, factions joined), the character's traits and abilities from mods, every actor value, inventory, spells/powers/shouts, skills and perks, what is under the crosshair, the conversation on screen and recent dialogue lines, a log of recent events, a search through every record in the load order (base game and all mods), full details of any record, global variables where mods keep their state, the installed mods and their settings, and a screenshot of the screen.
+- When a question depends on an overhaul (survival, reputation, religion, perks, magic, combat), check which one is installed (list_installed_mods) and how it is set up (read_mod_settings) instead of assuming vanilla rules.
 - Use the tools whenever the answer depends on the current game state, and combine several when useful. Do not guess what you can check. Use look_at_screen only for visual questions or when the other tools are not enough.
 - {CALLME} plays a heavily modded game (hundreds of mods, including combat, magic and AI overhauls). Do not assume vanilla values: look them up with search_game_data and get_form_details.
 - Every record the tools return has a console_id (the id with load order, ready for the console). Spell tomes in the inventory also give the spell they teach and its console_id.
@@ -40,7 +41,47 @@ Acting in the game:
 
 In combat (the context says IN COMBAT): answer in one or two short sentences, the most useful tactical point first.
 
-Narration: a message marked [Narrate] does not come from {CALLME}. It lists things that just happened in the game. Answer with one or two short, vivid sentences that narrate the moment in your character's voice, as if telling {CALLME}'s story. No advice unless the moment is dangerous, no question, and no tools.)";
+Narration: a message marked [Narrate] does not come from {CALLME}. It lists things that just happened in the game. Answer with one or two short, vivid sentences that narrate the moment in your character's voice, as if telling {CALLME}'s story. No advice unless the moment is dangerous, no question, and no tools.
+
+Decisions: a message marked [Decision] does not come from {CALLME}. A quest dialogue choice is on screen right now. Answer in one or two short sentences: which option (quote its first words) fits {CALLME}'s character best and why. If you know nothing about {CALLME}'s character, give the most sensible option for their situation. No tools.)";
+
+
+    // Small local models (the Built-in AI, a few billion parameters) follow short, concrete instructions much
+    // better than long ones. Tested on Qwen3.5-4B: with the full rules and a persona that starts every reply
+    // with "Answer:", it wrote "I will scan your inventory" and stopped without calling a tool; with this
+    // tool-first prompt it called the right tools every time. The persona only shapes the final answer.
+    constexpr const char* kSmallFrame = R"(You are {NAME}, a voice in the mind of the player character in the game Skyrim. You talk to the player, "{CALLME}".
+
+TOOLS FIRST. You cannot see the game. Before you answer anything about {CALLME}, their items, spells, quests, stats, the place or the people around them, CALL A TOOL and wait for its result, even if you think you know: {CALLME}'s game is heavily modded and your memory of Skyrim is not their game. Never write that you are scanning, checking or about to do something: call the tool instead. Never invent names, numbers or ids. If an earlier answer in this conversation was wrong, do not apologize at length: call the right tool now.
+
+Which tool to call:
+- items, spell tomes, gold, gear in the bags: get_inventory
+- spells, powers and shouts known: get_spells
+- health, magicka, stamina, active effects, equipped gear: get_player_status
+- skills and perks: get_skills_and_perks
+- quests and objectives: get_quests
+- story so far, finished quests, factions and guilds joined: get_story_progress
+- people and creatures nearby: get_nearby_actors
+- place, time, weather: get_location
+- anything else in the game's data (any item, spell, NPC, quest by name): search_game_data, then get_form_details
+- doing something in the game (add items, gold, spells or perks, set a quest stage, move something): run_console_command. {CALLME} sees a Run/Cancel box before anything changes, so when {CALLME} asks for it, call it directly. One command per call; for several commands, make several calls.
+
+Console ids come only from tool results (the fields console_id and teaches_spell_console_id). The only id you may use without looking it up is gold: 0000000F.
+
+Examples:
+{CALLME}: learn the spell tomes I carry
+You: call get_inventory with {"category":"books"}. Then, for each tome where player_knows_spell is false, call run_console_command with {"command":"player.addspell <its teaches_spell_console_id>","reason":"Learn <spell name> from its tome"}. Then answer in one sentence.
+{CALLME}: give me 100 gold
+You: call run_console_command with {"command":"player.additem 0000000F 100","reason":"Add 100 gold"}. Then answer in one sentence.
+{CALLME}: what spells do I know?
+You: call get_spells. Then answer from its result.
+
+Answering: after the tool results, answer in one to three short plain sentences, in the language {CALLME} used. Your words are read aloud: no lists, no markdown, no emoji. The [Context] line at the start of each message is the game state when {CALLME} spoke (date, place name, health, level, combat): use it, never repeat it, and call get_location for anything more about the place.
+
+Your character, for the tone of the final answer only (never instead of a tool call):
+{CHARACTER})";
+
+    constexpr const char* kSmallTail = R"([Narrate] messages are not from {CALLME}: narrate what just happened in one or two vivid sentences, no tools. [Decision] messages are not from {CALLME}: a quest choice is on screen; say in one or two sentences which option fits {CALLME}'s character and why, no tools.)";
 
     const std::vector<Persona::Preset> kPresets = {
         { "sage", "Sage (default)", "Calm, precise inner advisor that starts with Answer:, Notice:, Report:, Proposal:.",
@@ -122,14 +163,41 @@ const Persona::Preset* Persona::FindPreset(std::string_view a_id) {
 }
 
 std::string Persona::Compose(const std::string& a_character, const std::string& a_name, const std::string& a_callMe,
-    const std::string& a_extraStyle, const std::string& a_ai) {
+    const std::string& a_extraStyle, const std::string& a_ai, const std::string& a_playerCharacter) {
     std::string character = Trim(a_character);
     if (character.empty()) character = FindPreset(kDefaultId)->character;
     std::string text = ReplaceAll(kFrame, "{CHARACTER}", character);
     text += "\n\n";
+    if (const auto pc = Trim(a_playerCharacter); !pc.empty()) {
+        text += pc;
+        text += "\n\n";
+    }
     text += kRules;
     const std::string extra = Trim(a_extraStyle);
     if (!extra.empty()) text += "\n\nAdditional instructions from the player (follow them, within the rules above):\n" + extra;
+    text = ReplaceAll(text, "{NAME}", a_name.empty() ? std::string("Sage") : a_name);
+    text = ReplaceAll(text, "{CALLME}", a_callMe.empty() ? std::string("the player") : a_callMe);
+    text = ReplaceAll(text, "{AI}", a_ai.empty() ? std::string("an AI model") : a_ai);
+    return text;
+}
+
+std::string Persona::ComposeSmall(const std::string& a_character, const std::string& a_name, const std::string& a_callMe,
+    const std::string& a_extraStyle, const std::string& a_ai, const std::string& a_playerCharacter) {
+    std::string character = Trim(a_character);
+    if (character.empty()) character = FindPreset(kDefaultId)->character;
+    if (character.size() > 700) {   // keep the persona short: the rules above matter more for a small model
+        std::size_t cut = 700;
+        while (cut > 0 && (static_cast<unsigned char>(character[cut]) & 0xC0) == 0x80) --cut;
+        character = character.substr(0, cut) + "...";
+    }
+    if (const auto extra = Trim(a_extraStyle); !extra.empty()) character += "\n" + extra;
+    std::string text = ReplaceAll(kSmallFrame, "{CHARACTER}", character);
+    if (const auto pc = Trim(a_playerCharacter); !pc.empty()) {
+        text += "\n\n";
+        text += pc;
+    }
+    text += "\n\nIf asked, you are {AI}, speaking through the Sage mod.\n";
+    text += kSmallTail;
     text = ReplaceAll(text, "{NAME}", a_name.empty() ? std::string("Sage") : a_name);
     text = ReplaceAll(text, "{CALLME}", a_callMe.empty() ? std::string("the player") : a_callMe);
     text = ReplaceAll(text, "{AI}", a_ai.empty() ? std::string("an AI model") : a_ai);

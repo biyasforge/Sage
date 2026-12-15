@@ -20,6 +20,7 @@ struct Config {
     std::string apiModel;
     bool apiVision = false;          // the model can see images (screenshots)
     bool apiTools = true;            // offer the game tools to the model
+    bool apiSmallModel = false;      // short tool-first instructions for small local models (always on for the Built-in AI)
     bool builtinGpu = true;          // built-in AI: use the graphics card (off = processor only)
 
     // [Persona]
@@ -27,6 +28,10 @@ struct Config {
     std::string name = "Sage";
     std::string callMe = "Master";
     std::string extraStyle;          // extra instructions added to the persona
+
+    // [Character]  the player's own roleplay notes (characters\<character name>.txt)
+    bool characterBio = true;        // send the bio of the current character to the AI
+    bool decisionHelper = true;      // suggest an option when a quest dialogue choice comes up (only when the character has a bio)
 
     // [Narrator]  Sage speaks up on its own when something happens (each time is one AI request)
     bool narrator = false;
@@ -101,6 +106,16 @@ struct Config {
     std::filesystem::path WhisperModelPath() const;
     // <Sage folder>/personas: the player's own persona files
     static std::filesystem::path PersonasFolder();
+    // <Sage folder>/characters: one bio per character name
+    static std::filesystem::path CharactersFolder();
+    // The name of the character in the loaded save ("" in the main menu). Set from the game thread.
+    static void SetPlayerName(std::string a_name);
+    static std::string PlayerName();
+    // The bio of the current character ("" if none or if bios are turned off).
+    std::string CurrentBio() const;
     // The full system prompt for the chosen persona. a_ai: how Sage names itself if asked.
-    std::string SystemPrompt(const std::string& a_ai) const;
+    // a_bioMaxChars: longer bios are cut (the built-in AI has a small memory).
+    std::string SystemPrompt(const std::string& a_ai, std::size_t a_bioMaxChars = 8000) const;
+    // The short, tool-first prompt for small local models (Persona::ComposeSmall).
+    std::string SystemPromptSmall(const std::string& a_ai) const;
 };

@@ -266,7 +266,16 @@ namespace {
 }
 
 namespace Screenshot {
+    void InstallNow();
+
+    // Present is hooked only when Sage first needs a screenshot: players who never use screenshots (or use an AI
+    // that cannot see images) keep the graphics chain exactly as ENB, ReShade or frame generation set it up.
     void Install() {
+        static std::once_flag once;
+        std::call_once(once, [] { InstallNow(); });
+    }
+
+    void InstallNow() {
         auto* window = RE::BSGraphics::Renderer::GetCurrentRenderWindow();
         auto* swap = window ? reinterpret_cast<IDXGISwapChain*>(window->swapChain) : nullptr;
         if (!swap) {
@@ -287,6 +296,7 @@ namespace Screenshot {
     }
 
     bool CaptureJpegBase64(int a_maxWidth, std::string& a_outBase64, std::string& a_error) {
+        Install();
         if (!g_originalPresent) {
             a_error = "screen capture is not available";
             return false;

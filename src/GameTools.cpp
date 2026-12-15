@@ -1,5 +1,6 @@
 #include "GameTools.h"
 #include "Config.h"
+#include "Dialogue.h"
 #include "EventLog.h"
 #include "Screenshot.h"
 #include "Chat.h"
@@ -1108,9 +1109,13 @@ namespace {
         return std::optional<bool>{ c.answerRun };
     }
 
-    // Runs one console command on the game thread and returns what it printed.
+    // Runs one console command on the game thread and returns what it printed. If the game does not get to it
+    // within 10 seconds, the command is cancelled before it starts, so "nothing was run" stays true.
     std::optional<std::string> ExecuteConsole(const std::string& a_cmd, const std::string& a_target) {
-        return OnGameThread([a_cmd, a_target]() -> std::string {
+        auto state = std::make_shared<std::atomic<int>>(0);   // 0 waiting, 1 started, 2 cancelled
+        auto result = OnGameThread([a_cmd, a_target, state]() -> std::string {
+            int expected = 0;
+            if (!state->compare_exchange_strong(expected, 1)) return "!cancelled";
             auto* p = LoadedPlayer();
             if (!p) return "!" + std::string(kNoGame);
             RE::TESObjectREFR* ref = nullptr;
@@ -1139,6 +1144,12 @@ namespace {
             if (out.size() > 6000) out = out.substr(0, 6000) + "\n[...cut]";
             return out;
         }, 10000ms);
+        if (!result) {
+            int expected = 0;
+            if (!state->compare_exchange_strong(expected, 2))   // it started just now: wait for it to finish
+                result = std::string("!The game was slow: the command was started but Sage could not read its result. Check with another tool whether it worked.");
+        }
+        return result;
     }
 
     GameTools::Result ConsoleCommand(const json& a_args) {
@@ -1179,6 +1190,369 @@ namespace {
         j["output"] = Trim(*out);
         if (out->empty()) j["note"] = "The command printed nothing. Most commands that change things print nothing when they work; check the result with another tool if needed.";
         return Ok(j);
+    }
+
+    // ---- story, character and mod-awareness tools (generic: they see whatever any mod adds)
+
+    const char* QuestTypeName(RE::QUEST_DATA::Type a_type) {
+        using T = RE::QUEST_DATA::Type;
+        switch (a_type) {
+        case T::kMainQuest: return "main";
+        case T::kMagesGuild: return "College of Winterhold";
+        case T::kThievesGuild: return "Thieves Guild";
+        case T::kDarkBrotherhood: return "Dark Brotherhood";
+        case T::kCompanionsQuest: return "Companions";
+        case T::kMiscellaneous: return "misc";
+        case T::kDaedric: return "Daedric";
+        case T::kSideQuest: return "side";
+        case T::kCivilWar: return "civil war";
+        case T::kDLC01_Vampire: return "Dawnguard";
+        case T::kDLC02_Dragonborn: return "Dragonborn";
+        default: return "other";
+        }
+    }
+
+    std::string PathText(const std::filesystem::path& a_path) {   // UTF-8, never throws on unusual characters
+        const auto u = a_path.generic_u8string();
+        return std::string(u.begin(), u.end());
+    }
+
+    std::string ModOf(const RE::TESForm* a_form) {
+        auto* file = a_form ? a_form->GetFile(0) : nullptr;
+        return file ? std::string(file->GetFilename()) : std::string("(created in game)");
+    }
+
+    std::string FormName(RE::TESForm* a_form) {
+        if (!a_form) return {};
+        auto n = Str(a_form->GetName());
+        if (n.empty()) n = Str(a_form->GetFormEditorID());
+        return n;
+    }
+
+    bool IsBaseGameFile(const std::string& a_file) {
+        const auto f = Lower(a_file);
+        return f == "skyrim.esm" || f == "update.esm" || f == "dawnguard.esm" || f == "hearthfires.esm" || f == "dragonborn.esm" ||
+               f == "unofficial skyrim special edition patch.esp" || f.starts_with("cc");
+    }
+
+    GameTools::Result StoryProgress(const json& a_args) {
+        const bool includeMisc = a_args.value("include_misc", false);
+        const std::string filter = Lower(a_args.value("name_contains", std::string()));
+        const int maxCount = std::clamp(a_args.value("max", 80), 1, 300);
+        return RunJob([=]() -> std::variant<json, std::string> {
+            auto* p = LoadedPlayer();
+            if (!p) return std::string(kNoGame);
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            if (!dh) return std::string("Data unavailable.");
+            json done = json::array(), failed = json::array(), running = json::array();
+            int total = 0;
+            for (auto* q : dh->GetFormArray<RE::TESQuest>()) {
+                if (!q) continue;
+                const std::string name = Str(q->GetFullName());
+                if (name.empty()) continue;
+                const bool misc = q->GetType() == RE::QUEST_DATA::Type::kMiscellaneous;
+                if (misc && !includeMisc) continue;
+                if (!filter.empty() && Lower(name).find(filter) == std::string::npos) continue;
+                const bool completed = q->IsCompleted();
+                const bool isFailed = q->data.flags.all(RE::QuestFlag::kFailed);
+                const bool isRunning = q->IsRunning() && !completed;
+                bool shown = false;   // only quests the player actually met: a displayed, completed or failed objective
+                for (auto* o : q->objectives)
+                    if (o && o->state.get() != RE::QUEST_OBJECTIVE_STATE::kDormant) shown = true;
+                if (!completed && !isFailed && !(isRunning && shown)) continue;
+                if (!shown && !completed) continue;
+                if (!shown && completed && q->GetType() == RE::QUEST_DATA::Type::kNone) continue;   // hidden helper quests
+                if (++total > maxCount) continue;
+                json e;
+                e["quest"] = name;
+                e["type"] = QuestTypeName(q->GetType());
+                e["mod"] = ModOf(q);
+                e["stage"] = q->GetCurrentStageID();
+                PutIds(e, "id", q);
+                if (isFailed) failed.push_back(std::move(e));
+                else if (completed) done.push_back(std::move(e));
+                else running.push_back(std::move(e));
+            }
+            json factions = json::array();
+            p->VisitFactions([&](RE::TESFaction* f, std::int8_t rank) {
+                if (!f || rank < 0) return false;
+                auto n = FormName(f);
+                if (n.empty()) return false;
+                factions.push_back({ { "faction", n }, { "rank", rank }, { "mod", ModOf(f) }, { "console_id", ConsoleId(f) } });
+                return factions.size() >= 150;
+            });
+            json j;
+            j["completed_quests"] = done;
+            j["failed_quests"] = failed;
+            j["quests_in_progress"] = running;
+            j["factions"] = factions;
+            if (total > maxCount) j["note"] = std::format("{} quests matched, only {} listed: use name_contains to narrow down.", total, maxCount);
+            j["how_to_read"] = "Factions are memberships (guilds, civil war side, Dawnguard or vampires, followers' factions...). "
+                               "Quest stages tell how far a quest went: check get_form_details on the quest for its stages when a choice matters.";
+            return j;
+        });
+    }
+
+    GameTools::Result CharacterTraits(const json&) {
+        return RunJob([]() -> std::variant<json, std::string> {
+            auto* p = LoadedPlayer();
+            if (!p) return std::string(kNoGame);
+            json j;
+            if (auto* race = p->GetRace()) {
+                j["race"] = FormName(race);
+                j["race_mod"] = ModOf(race);
+                bool vampire = false, werewolf = false;
+                if (race->HasKeywordString("Vampire")) vampire = true;
+                if (Lower(FormName(race)).find("vampire") != std::string::npos) vampire = true;
+                if (Lower(FormName(race)).find("werewolf") != std::string::npos) werewolf = true;
+                if (vampire) j["vampire"] = true;
+                if (werewolf) j["in_werewolf_form"] = true;
+            }
+            // Passive abilities: race powers, standing stone, blessings, traits, religion, diseases, vampirism, lycanthropy...
+            std::vector<RE::SpellItem*> spells;
+            auto add = [&](RE::SpellItem* s) {
+                if (s && std::find(spells.begin(), spells.end(), s) == spells.end()) spells.push_back(s);
+            };
+            if (auto* base = p->GetActorBase())
+                if (auto* list = base->GetSpellList(); list && list->spells)
+                    for (std::uint32_t i = 0; i < list->numSpells; ++i) add(list->spells[i]);
+            if (auto* race = p->GetRace(); race && race->actorEffects && race->actorEffects->spells)
+                for (std::uint32_t i = 0; i < race->actorEffects->numSpells; ++i) add(race->actorEffects->spells[i]);
+            for (auto* s : p->GetActorRuntimeData().addedSpells) add(s);
+            json abilities = json::array();
+            for (auto* s : spells) {
+                const auto t = s->GetSpellType();
+                using T = RE::MagicSystem::SpellType;
+                if (t != T::kAbility && t != T::kDisease && t != T::kAddiction && t != T::kPower && t != T::kLesserPower) continue;
+                auto n = Str(s->GetName());
+                if (n.empty()) continue;
+                json e{ { "name", n }, { "kind", SpellTypeName(t) }, { "mod", ModOf(s) } };
+                if (auto d = DescriptionOf(s, 300); !d.empty()) e["description"] = d;
+                abilities.push_back(std::move(e));
+                if (abilities.size() >= 80) break;
+            }
+            j["abilities_and_powers"] = abilities;
+            // Perks added by mods (trait, birthsign, class and overhaul perks), grouped by mod.
+            json byMod = json::object();
+            if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+                int n = 0;
+                for (auto* perk : dh->GetFormArray<RE::BGSPerk>()) {
+                    if (!perk || !p->HasPerk(perk)) continue;
+                    const auto mod = ModOf(perk);
+                    if (IsBaseGameFile(mod)) continue;
+                    auto name = Str(perk->GetFullName());
+                    if (name.empty()) continue;
+                    byMod[mod].push_back(name);
+                    if (++n >= 200) break;
+                }
+            }
+            j["perks_from_mods"] = byMod;
+            j["note"] = "Vanilla skill perks are in get_skills_and_perks. Abilities show standing stones, blessings, traits, "
+                        "diseases and vampirism; their mod tells which overhaul added them.";
+            return j;
+        });
+    }
+
+    GameTools::Result ActorValues(const json& a_args) {
+        const std::string who = Trim(a_args.value("actor", std::string("player")));
+        const std::string filter = Lower(a_args.value("name_contains", std::string()));
+        return RunJob([=]() -> std::variant<json, std::string> {
+            auto* p = LoadedPlayer();
+            if (!p) return std::string(kNoGame);
+            RE::Actor* a = p;
+            if (!who.empty() && Lower(who) != "player") {
+                auto* f = ParseFormId(who);
+                a = f ? f->As<RE::Actor>() : nullptr;
+                if (!a) return std::string("That id is not a loaded person or creature (use a console_id from get_nearby_actors).");
+            }
+            auto* owner = a->AsActorValueOwner();
+            json arr = json::array();
+            for (int i = 0; i < static_cast<int>(RE::ActorValue::kTotal); ++i) {
+                const auto av = static_cast<RE::ActorValue>(i);
+                const float cur = owner->GetActorValue(av);
+                const float base = owner->GetBaseActorValue(av);
+                const float perm = owner->GetPermanentActorValue(av);
+                if (cur == 0.0f && base == 0.0f && perm == 0.0f) continue;
+                std::string name = AVName(av);
+                const std::string code = Str(RE::ActorValueList::GetActorValueName(av));
+                if (name.empty()) name = code;
+                if (name.empty()) continue;
+                if (!filter.empty() && Lower(name).find(filter) == std::string::npos && Lower(code).find(filter) == std::string::npos) continue;
+                json e{ { "name", name }, { "current", std::round(cur * 100.0f) / 100.0f }, { "base", std::round(base * 100.0f) / 100.0f } };
+                if (perm != base) e["permanent_max"] = std::round(perm * 100.0f) / 100.0f;
+                if (!code.empty() && code != name) e["console_name"] = code;
+                arr.push_back(std::move(e));
+            }
+            json j;
+            j["actor"] = ActorName(a);
+            j["values"] = arr;
+            j["note"] = "current = live value with every buff, debuff, perk and mod effect; base = before effects. "
+                        "Read one with run_console_command 'getav <console_name>' if needed.";
+            return j;
+        });
+    }
+
+    GameTools::Result InstalledMods(const json& a_args) {
+        const std::string filter = Lower(a_args.value("name_contains", std::string()));
+        const int maxCount = std::clamp(a_args.value("max", 150), 1, 600);
+        return RunJob([=]() -> std::variant<json, std::string> {
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            if (!dh) return std::string("Data unavailable.");
+            json plugins = json::array();
+            int total = 0;
+            auto addPlugin = [&](const RE::TESFile* f, std::string a_index) {
+                if (!f) return;
+                ++total;
+                std::string name(f->GetFilename());
+                if (!filter.empty() && Lower(name).find(filter) == std::string::npos) return;
+                if (static_cast<int>(plugins.size()) >= maxCount) return;
+                plugins.push_back({ { "plugin", name }, { "load_order", std::move(a_index) } });
+            };
+            if (const auto* const* mods = std::as_const(*dh).GetLoadedMods())
+                for (std::uint32_t i = 0; i < dh->GetLoadedModCount(); ++i)
+                    if (mods[i]) addPlugin(mods[i], std::format("{:02X}", mods[i]->GetCompileIndex()));
+            if (const auto* const* light = std::as_const(*dh).GetLoadedLightMods())
+                for (std::uint32_t i = 0; i < dh->GetLoadedLightModCount(); ++i)
+                    if (light[i]) addPlugin(light[i], std::format("FE{:03X}", light[i]->GetSmallFileCompileIndex()));
+            json skse = json::array();
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it("Data/SKSE/Plugins", ec), end; !ec && it != end; it.increment(ec)) {
+                std::string ext = Lower(PathText(it->path().extension()));
+                if (ext != ".dll") continue;
+                std::string name = PathText(it->path().stem());
+                if (!filter.empty() && Lower(name).find(filter) == std::string::npos) continue;
+                skse.push_back(name);
+                if (skse.size() >= 400) break;
+            }
+            json j;
+            j["plugins_loaded"] = total;
+            j["plugins"] = plugins;
+            j["skse_plugins"] = skse;
+            if (filter.empty() && total > maxCount) j["note"] = "Long list: use name_contains (for example \"survival\", \"reputation\", \"pilgrim\") to find a mod.";
+            return j;
+        });
+    }
+
+    // Reads a mod's settings: MCM Helper files (the player's choices and the defaults) and SKSE plugin ini/json/toml files.
+    GameTools::Result ModSettings(const json& a_args) {
+        const std::string query = Lower(Trim(a_args.value("mod", std::string())));
+        if (query.size() < 3) return Error("Give at least 3 letters of the mod's name, for example \"survival\" or \"reputation\".");
+        struct Found {
+            std::filesystem::path path;
+            std::string kind;
+        };
+        std::vector<Found> found;
+        auto scan = [&](const std::filesystem::path& a_dir, const char* a_kind, bool a_recursive) {
+            std::error_code ec;
+            if (!std::filesystem::exists(a_dir, ec)) return;
+            auto consider = [&](const std::filesystem::directory_entry& e) {
+                std::error_code ec2;
+                if (!e.is_regular_file(ec2)) return;
+                const auto ext = Lower(PathText(e.path().extension()));
+                if (ext != ".ini" && ext != ".json" && ext != ".toml" && ext != ".yaml") return;
+                const auto rel = Lower(PathText(e.path().lexically_relative(a_dir)));
+                if (rel.find(query) == std::string::npos) return;
+                if (found.size() < 40) found.push_back({ e.path(), a_kind });
+            };
+            if (a_recursive) {
+                for (std::filesystem::recursive_directory_iterator it(a_dir, ec), end; !ec && it != end; it.increment(ec))
+                    if (it.depth() <= 2) consider(*it);
+            } else {
+                for (std::filesystem::directory_iterator it(a_dir, ec), end; !ec && it != end; it.increment(ec)) consider(*it);
+            }
+        };
+        scan("Data/MCM/Settings", "MCM settings chosen by the player", false);
+        scan("Data/MCM/Config", "MCM defaults", true);
+        scan("Data/SKSE/Plugins", "SKSE plugin settings", true);
+        if (found.empty()) return Error("No settings file found for \"" + query + "\". Use list_installed_mods to check the mod's exact name.");
+        json files = json::array();
+        std::string content;
+        std::size_t budget = 6000;
+        for (const auto& f : found) {
+            json e{ { "file", PathText(f.path.lexically_relative("Data")) }, { "kind", f.kind } };
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(f.path, ec);
+            if (!ec && size < 200000 && budget > 200) {
+                std::ifstream in(f.path, std::ios::binary);
+                std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (text.size() > budget) text = text.substr(0, budget) + "\n[...cut]";
+                budget -= std::min(budget, text.size());
+                e["content"] = text;
+            }
+            files.push_back(std::move(e));
+        }
+        json j;
+        j["files"] = files;
+        j["note"] = "MCM Settings files hold only what the player changed; anything missing uses the MCM Config default.";
+        return Ok(j);
+    }
+
+    GameTools::Result DialogueNow(const json& a_args) {
+        const int count = std::clamp(a_args.value("lines", 20), 1, 40);
+        auto snap = OnGameThread([]() { return Dialogue::Read(); });
+        json j;
+        if (!snap) return Error("The game did not answer in time.");
+        j["dialogue_open"] = snap->open;
+        if (snap->open) {
+            j["talking_to"] = snap->speaker;
+            json opts = json::array();
+            for (const auto& o : snap->options) {
+                json e{ { "text", o.text } };
+                if (!o.quest.empty()) e["quest"] = o.quest;
+                if (o.questChoice) e["quest_choice"] = true;
+                opts.push_back(std::move(e));
+            }
+            j["options_on_screen"] = opts;
+        }
+        j["recent_lines"] = Dialogue::RecentLines(static_cast<std::size_t>(count));
+        return Ok(j);
+    }
+
+    GameTools::Result Followers(const json&) {
+        return RunJob([]() -> std::variant<json, std::string> {
+            auto* p = LoadedPlayer();
+            if (!p) return std::string(kNoGame);
+            auto* lists = RE::ProcessLists::GetSingleton();
+            if (!lists) return std::string("Actor list unavailable.");
+            json arr = json::array();
+            for (auto& handle : lists->highActorHandles) {
+                auto ptr = handle.get();
+                auto* a = ptr.get();
+                if (!a || a == p || a->IsDead() || !a->IsPlayerTeammate()) continue;
+                json e = ActorJson(a, p);
+                auto* owner = a->AsActorValueOwner();
+                e["level"] = a->GetLevel();
+                e["health"] = std::format("{}/{}", static_cast<int>(owner->GetActorValue(RE::ActorValue::kHealth)),
+                    static_cast<int>(owner->GetPermanentActorValue(RE::ActorValue::kHealth)));
+                arr.push_back(std::move(e));
+                if (arr.size() >= 20) break;
+            }
+            json j;
+            j["followers"] = arr;
+            j["note"] = "Followers, summons that follow the player and other teammates nearby. Followers far away are not listed.";
+            return j;
+        });
+    }
+
+    GameTools::Result FindGlobals(const json& a_args) {
+        const std::string query = Lower(Trim(a_args.value("name_contains", std::string())));
+        if (query.size() < 3) return Error("Give at least 3 letters of the variable's name.");
+        return RunJob([=]() -> std::variant<json, std::string> {
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            if (!dh) return std::string("Data unavailable.");
+            json arr = json::array();
+            for (auto* g : dh->GetFormArray<RE::TESGlobal>()) {
+                if (!g) continue;
+                const std::string id = Str(g->GetFormEditorID());
+                if (id.empty() || Lower(id).find(query) == std::string::npos) continue;
+                arr.push_back({ { "name", id }, { "value", g->value }, { "mod", ModOf(g) }, { "console_id", ConsoleId(g) } });
+                if (arr.size() >= 60) break;
+            }
+            json j;
+            j["globals"] = arr;
+            j["note"] = "Global variables are where many mods keep their state (reputation, devotion, counters, settings).";
+            return j;
+        });
     }
 
     std::vector<GameTools::Tool> BuildTools() {
@@ -1238,15 +1612,56 @@ namespace {
             "ingredients), description, value and weight; spell effects and costs, weapon/armor stats and enchantments, what a book teaches and its "
             "full text, perk rank chain, ammo damage, global values, container contents, NPC race/class, shout words, quest state, "
             "which mod added it and which mod last changed it.",
-            Schema({ { "id", { { "type", "string" }, { "description", "Id such as \"Skyrim.esm|0x012EB7\" or \"0xFF001234\"" } } } }, { "id" }),
+            Schema({ { "id", { { "type", "string" }, { "description", "The id field from another tool's result (plugin|local id)" } } } }, { "id" }),
             FormDetails });
+        t.push_back({ "get_story_progress",
+            "The player's story so far, live from the save: completed, failed and in-progress quests from the base game and every mod "
+            "(with quest type and the mod that added it), and every faction the player belongs to with rank (guilds, civil war side, "
+            "Dawnguard or vampires, mod factions). Use it for 'what have I done', choices already made, and roleplay advice.",
+            Schema({ { "name_contains", { { "type", "string" }, { "description", "Only quests whose name contains this text" } } },
+                     { "include_misc", { { "type", "boolean" }, { "description", "Include miscellaneous quests (default false)" } } },
+                     { "max", { { "type", "integer" }, { "description", "Maximum quests to list (default 80)" } } } }),
+            StoryProgress });
+        t.push_back({ "get_character_traits",
+            "Who the player character is, live: race, vampire or werewolf, every passive ability, power and disease on them (standing stone, "
+            "blessings, traits, religion, birthsign, racial powers) and the perks added by mods (traits, classes, perk overhauls), each with the mod it comes from.",
+            Schema(), CharacterTraits });
+        t.push_back({ "get_actor_values",
+            "Every actor value of the player or a nearby person, live: current value with all buffs and effects, base value, maximum "
+            "(health, magicka, stamina, skills, resistances, speed, carry weight, regeneration, and values mods use).",
+            Schema({ { "actor", { { "type", "string" }, { "description", "'player' (default) or the console_id of a nearby person" } } },
+                     { "name_contains", { { "type", "string" }, { "description", "Only values whose name contains this text" } } } }),
+            ActorValues });
+        t.push_back({ "list_installed_mods",
+            "The player's load order: plugins (.esp/.esm/.esl) with their load-order index, and SKSE plugins. Use it to know which "
+            "overhauls and frameworks are installed before giving advice that depends on them.",
+            Schema({ { "name_contains", { { "type", "string" }, { "description", "Only mods whose file name contains this text" } } },
+                     { "max", { { "type", "integer" }, { "description", "Maximum plugins to list (default 150)" } } } }),
+            InstalledMods });
+        t.push_back({ "read_mod_settings",
+            "Read a mod's settings files (MCM menus and SKSE plugin .ini/.json/.toml) to know how the player configured an overhaul.",
+            Schema({ { "mod", { { "type", "string" }, { "description", "Part of the mod's name, e.g. 'survival', 'reputation', 'experience'" } } } }, { "mod" }),
+            ModSettings });
+        t.push_back({ "get_dialogue",
+            "The conversation right now: who the player is talking to, the dialogue options on screen (marked when they belong to a "
+            "quest) and the recent lines heard in conversations.",
+            Schema({ { "lines", { { "type", "integer" }, { "description", "How many recent lines (default 20)" } } } }),
+            DialogueNow });
+        t.push_back({ "get_followers",
+            "The player's followers and other teammates nearby: name, race, level, health, distance and what they hold.",
+            Schema(), Followers });
+        t.push_back({ "find_global_variables",
+            "Find global variables by name and read their live values. Many mods keep their state there (reputation, devotion, "
+            "survival needs, counters, mod settings).",
+            Schema({ { "name_contains", { { "type", "string" }, { "description", "Part of the variable's editor id" } } } }, { "name_contains" }),
+            FindGlobals });
         t.push_back({ "run_console_command",
             "Run one Skyrim console command for the player and read what it printed. Commands that only read information (sqv, getstage, getav, "
             "getpos, hasperk, help...) run at once. Anything that changes the game (player.addspell, additem, setstage, moveto, setav...) shows the "
             "player a Run/Cancel box first: always give a short reason in the player's language. Use console_id values from the other tools "
-            "(e.g. player.addspell 0A012345), never plugin|local ids. Some commands are always refused (qqq, markfordelete, killall, load, and "
+            "(e.g. player.addspell <console_id of the spell>), never plugin|local ids. Some commands are always refused (qqq, markfordelete, killall, load, and "
             "kill/disable/reset on the player). Run one command per call.",
-            Schema({ { "command", { { "type", "string" }, { "description", "The command exactly as typed in the console, e.g. 'player.addspell 0A012345' or 'sqv DGIntimidateQuest'" } } },
+            Schema({ { "command", { { "type", "string" }, { "description", "The command exactly as typed in the console, e.g. 'player.addspell <console_id from another tool>' or 'sqv <quest editor id>'" } } },
                      { "reason", { { "type", "string" }, { "description", "Short reason shown to the player in the Run/Cancel box" } } },
                      { "target", { { "type", "string" }, { "description", "Optional: 'player', 'crosshair' (what the player looks at), or the console_id of a nearby person/object. Same as selecting it in the console first." } } } },
                 { "command" }),
@@ -1295,6 +1710,7 @@ namespace GameTools {
         auto r = OnGameThread([]() -> std::string {
             auto* p = LoadedPlayer();
             if (!p) return "No game loaded (main menu or loading screen).";
+            Config::SetPlayerName(Str(p->GetName()));   // picks the bio of the character being played
             std::string loc;
             if (auto* l = p->GetCurrentLocation()) loc = Str(l->GetFullName());
             if (loc.empty())
