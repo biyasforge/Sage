@@ -178,3 +178,21 @@ TEST_CASE("clip shortens long tool results") {
     CHECK(c.size() < 130);
     CHECK(c.find("[cut]") != std::string::npos);
 }
+
+TEST_CASE("small models: a reply that only promises an action is caught") {
+    using ApiProtocol::PromisesAction;
+    CHECK(PromisesAction("Answer: I apologize. Let me immediately verify your actual inventory contents."));
+    CHECK(PromisesAction("Report: I am re-scanning your inventory.\n\n[Scanning Inventory...]"));
+    CHECK(PromisesAction("Answer: I found 3 spell tomes. I will start with the first one."));
+    CHECK(PromisesAction("Je vais regarder ton inventaire."));
+    CHECK_FALSE(PromisesAction("Answer: You learned Flames, Frostbite and Oakflesh."));
+    CHECK_FALSE(PromisesAction("Notice: three bandits are 20 meters north of you."));
+}
+
+TEST_CASE("small models: copied context headers are removed") {
+    CHECK(ApiProtocol::StripEcho("[Context: Sundas | HP 1/1] [Typed] give me gold\nAnswer: done") == "give me gold\nAnswer: done");
+    CHECK(ApiProtocol::StripEcho("  [Context: x]\nAnswer: hi") == "Answer: hi");
+    CHECK(ApiProtocol::StripEcho("Answer: [Context] is fine here") == "Answer: [Context] is fine here");
+    CHECK(ApiProtocol::WithoutContext("[Context: a | b]\n[Typed] hello") == "[Typed] hello");
+    CHECK(ApiProtocol::WithoutContext("[Typed] hello") == "[Typed] hello");
+}

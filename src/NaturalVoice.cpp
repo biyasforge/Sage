@@ -47,6 +47,44 @@ namespace {
         return out;
     }
 
+    // Why a model failed to load: sherpa-onnx only returns "nothing", so check each file it was given.
+    // Writes one line per file to Sage.log and returns the first problem in plain words ("" if every file looks fine).
+    std::string ExplainLoadFailure(const VoiceCatalog::NaturalModel& a_model) {
+        std::vector<std::pair<const char*, std::filesystem::path>> files{ { "model", a_model.model }, { "tokens", a_model.tokens } };
+        if (!a_model.voices.empty()) files.push_back({ "voices", a_model.voices });
+        std::string lex = a_model.lexicons;
+        for (std::size_t start = 0; start <= lex.size();) {
+            const auto end = lex.find(',', start);
+            const std::string one = lex.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (!one.empty()) files.push_back({ "lexicon", std::filesystem::path(std::u8string(one.begin(), one.end())) });
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+        std::string problem;
+        for (const auto& [what, path] : files) {
+            std::error_code ec;
+            const bool exists = std::filesystem::is_regular_file(path, ec);
+            const auto size = exists ? std::filesystem::file_size(path, ec) : 0;
+            const std::string ansi = AnsiPath(path);
+            const bool badChars = ansi.find('?') != std::string::npos;
+            logger::warn("NaturalVoice:   {} file {}: {}{}", what, Narrow(path.wstring()), exists ? std::format("{} bytes", size) : std::string("MISSING"),
+                badChars ? " (path has characters the voice engine cannot read)" : "");
+            if (!problem.empty()) continue;
+            if (!exists) problem = std::format("the {} file is missing: {}", what, Narrow(path.wstring()));
+            else if (size == 0) problem = std::format("the {} file is empty (download cut?): {}", what, Narrow(path.wstring()));
+            else if (badChars)
+                problem = std::format("the path of the {} file has characters the voice engine cannot read; move the voices to a folder with plain letters: {}",
+                    what, Narrow(path.wstring()));
+        }
+        if (!a_model.dataDir.empty()) {
+            std::error_code ec;
+            const bool ok = std::filesystem::is_directory(a_model.dataDir, ec);
+            logger::warn("NaturalVoice:   espeak data folder {}: {}", Narrow(a_model.dataDir.wstring()), ok ? "found" : "MISSING");
+            if (problem.empty() && !ok) problem = "the espeak-ng-data folder is missing: " + Narrow(a_model.dataDir.wstring());
+        }
+        return problem;
+    }
+
     struct Api {
         HMODULE dll = nullptr;
         decltype(&SherpaOnnxCreateOfflineTts) create = nullptr;
@@ -209,7 +247,12 @@ bool NaturalVoice::Synthesize(const std::string& a_modelName, const std::string&
         const auto t0 = std::chrono::steady_clock::now();
         g_tts = g_api.create(&cfg);
         if (!g_tts) {
-            a_error = "The natural voice model " + model->Name() + " could not be loaded (see Sage.log). Is the folder complete?";
+            logger::warn("NaturalVoice: sherpa-onnx could not load {} ({}) from {}", model->Name(), model->Describe(), Narrow(model->folder.wstring()));
+            const auto why = ExplainLoadFailure(*model);
+            logger::warn("NaturalVoice: reason: {}", why.empty() ? std::string("every file is present; the files may be damaged or from another model version (re-download the voices)") : why);
+            a_error = "The natural voice model " + model->Name() + " could not be loaded: " +
+                      (why.empty() ? std::string("its files may be damaged or from another version, try downloading the voices again.") : why) +
+                      " (details in Sage.log)";
             g_loadedKey.clear();
             return false;
         }

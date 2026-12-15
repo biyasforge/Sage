@@ -29,8 +29,14 @@ namespace Persona {
 
     // The full system prompt: character + game rules + the player's extra instructions.
     // a_ai: how Sage names itself if asked ("Claude, made by Anthropic", "an OpenAI model through Codex", ...).
+    // a_playerCharacter: the "My character" section (Character::PromptSection), may be empty.
     std::string Compose(const std::string& a_character, const std::string& a_name, const std::string& a_callMe,
-        const std::string& a_extraStyle, const std::string& a_ai);
+        const std::string& a_extraStyle, const std::string& a_ai, const std::string& a_playerCharacter = {});
+
+    // A short, tool-first version for small local models (the Built-in AI): same persona and bio, far
+    // fewer rules, concrete tool examples. The persona only shapes the tone of the final answer.
+    std::string ComposeSmall(const std::string& a_character, const std::string& a_name, const std::string& a_callMe,
+        const std::string& a_extraStyle, const std::string& a_ai, const std::string& a_playerCharacter = {});
 
     // The default "Sage" persona (kept for callers and tests).
     std::string Build(const std::string& a_name, const std::string& a_callMe, const std::string& a_extraStyle, const std::string& a_ai);

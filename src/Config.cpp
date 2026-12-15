@@ -1,5 +1,6 @@
 #include "Config.h"
 
+#include "Character.h"
 #include "Persona.h"
 
 #include <SimpleIni.h>
@@ -15,6 +16,7 @@ std::filesystem::path Config::SageFolder() {
         std::filesystem::create_directories(p, ec);
         std::filesystem::create_directories(p / "models", ec);
         std::filesystem::create_directories(p / "personas", ec);
+        std::filesystem::create_directories(p / "characters", ec);
         return p;
     }();
     return folder;
@@ -37,8 +39,39 @@ std::filesystem::path Config::PersonasFolder() {
     return SageFolder() / "personas";
 }
 
-std::string Config::SystemPrompt(const std::string& a_ai) const {
-    return Persona::Compose(Persona::CharacterFor(persona, PersonasFolder()), name, callMe, extraStyle, a_ai);
+std::filesystem::path Config::CharactersFolder() {
+    return SageFolder() / "characters";
+}
+
+namespace {
+    std::mutex g_playerNameLock;
+    std::string g_playerName;
+}
+
+void Config::SetPlayerName(std::string a_name) {
+    std::lock_guard l(g_playerNameLock);
+    g_playerName = std::move(a_name);
+}
+
+std::string Config::PlayerName() {
+    std::lock_guard l(g_playerNameLock);
+    return g_playerName;
+}
+
+std::string Config::CurrentBio() const {
+    if (!characterBio) return {};
+    const auto who = PlayerName();
+    return who.empty() ? std::string() : Character::Load(CharactersFolder(), who);
+}
+
+std::string Config::SystemPromptSmall(const std::string& a_ai) const {
+    return Persona::ComposeSmall(Persona::CharacterFor(persona, PersonasFolder()), name, callMe, extraStyle, a_ai,
+        Character::PromptSection(CurrentBio(), 2500));
+}
+
+std::string Config::SystemPrompt(const std::string& a_ai, std::size_t a_bioMaxChars) const {
+    return Persona::Compose(Persona::CharacterFor(persona, PersonasFolder()), name, callMe, extraStyle, a_ai,
+        Character::PromptSection(CurrentBio(), a_bioMaxChars));
 }
 
 namespace {
@@ -63,6 +96,26 @@ namespace {
                "4. Pick it in Settings. It applies to your next message, no new conversation needed.\r\n\r\n"
                "You only write the character. Sage always adds its game rules (short spoken answers, game tools,\r\n"
                "console commands with Run/Cancel), so your persona cannot break them.\r\n";
+    }
+
+    // A short guide next to the character bios.
+    void WriteCharactersReadme() {
+        const auto path = Config::CharactersFolder() / "README.txt";
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec)) return;
+        std::ofstream out(path, std::ios::binary);
+        out << "Sage - My character\r\n"
+               "===================\r\n\r\n"
+               "Each .txt file here is the bio of one of your characters, named after the character\r\n"
+               "(for example \"Salim.txt\" for a character called Salim). Sage picks it automatically when you\r\n"
+               "load that character, and reads it before answering, so its advice fits your roleplay.\r\n\r\n"
+               "Easiest way: in game open Sage's Settings page > My character. Pick a ready-made bio under\r\n"
+               "\"Start from\" or paste your own text, edit it, and press Save.\r\n\r\n"
+               "Write who you play: race, homeland, fighting style, principles, politics, and your stance on the\r\n"
+               "big quests (Paarthurnax, Dawnguard, Companions, Thieves Guild, Dark Brotherhood, Daedric Princes...).\r\n"
+               "Lines starting with # are notes for you and are ignored. Keep it to about a page.\r\n\r\n"
+               "With \"Decision helper\" on, Sage suggests the option that fits your character when a quest\r\n"
+               "dialogue choice comes up. Characters without a bio are left alone.\r\n";
     }
 
     std::string GetStr(CSimpleIniA& ini, const char* sec, const char* key, const std::string& def) {
@@ -90,6 +143,7 @@ namespace {
 void Config::Load() {
     std::lock_guard lock(Lock());
     WritePersonaReadme();
+    WriteCharactersReadme();
     CSimpleIniA ini;
     ini.SetUnicode(true);
     const auto path = IniPath();
@@ -113,12 +167,16 @@ void Config::Load() {
     apiModel = GetStr(ini, "AI", "sModel", apiModel);
     apiVision = ini.GetBoolValue("AI", "bVision", apiVision);
     apiTools = ini.GetBoolValue("AI", "bTools", apiTools);
+    apiSmallModel = ini.GetBoolValue("AI", "bSmallModel", apiSmallModel);
     builtinGpu = ini.GetBoolValue("AI", "bBuiltinUseGpu", builtinGpu);
 
     persona = GetStr(ini, "Persona", "sPersona", persona);
     name = GetStr(ini, "Persona", "sName", name);
     callMe = GetStr(ini, "Persona", "sCallMe", callMe);
     extraStyle = GetStr(ini, "Persona", "sExtraStyle", extraStyle);
+
+    characterBio = ini.GetBoolValue("Character", "bBio", characterBio);
+    decisionHelper = ini.GetBoolValue("Character", "bDecisionHelper", decisionHelper);
 
     narrator = ini.GetBoolValue("Narrator", "bNarrator", narrator);
     narratorCooldown = static_cast<int>(ini.GetLongValue("Narrator", "iCooldownSeconds", narratorCooldown));
@@ -201,6 +259,7 @@ void Config::Save() const {
     ini.SetValue("AI", "sModel", apiModel.c_str(), "; model name, e.g. gpt-4.1-mini, gemini-2.5-flash, llama3.1");
     ini.SetBoolValue("AI", "bVision", apiVision, "; the model can see images (lets Sage send screenshots)");
     ini.SetBoolValue("AI", "bTools", apiTools, "; let the model use Sage's game tools (turn off for models that cannot use tools)");
+    ini.SetBoolValue("AI", "bSmallModel", apiSmallModel, "; short, tool-first instructions for small local models (Ollama, LM Studio...). The Built-in AI always uses them");
     ini.SetBoolValue("AI", "bBuiltinUseGpu", builtinGpu, "; built-in AI: use the graphics card (false = processor only, slower but no video memory used)");
 
     ini.SetValue("Persona", "sPersona", persona.c_str(),
@@ -208,6 +267,10 @@ void Config::Save() const {
     ini.SetValue("Persona", "sName", name.c_str());
     ini.SetValue("Persona", "sCallMe", callMe.c_str(), "; how Sage addresses you");
     ini.SetValue("Persona", "sExtraStyle", extraStyle.c_str(), "; extra personality instructions (optional)");
+
+    ini.SetBoolValue("Character", "bBio", characterBio, "; send your character's bio (characters\\<character name>.txt) to the AI so advice fits your roleplay");
+    ini.SetBoolValue("Character", "bDecisionHelper", decisionHelper,
+        "; when a quest dialogue choice comes up, Sage suggests the option that fits your character (only for characters with a bio; one AI request per choice)");
 
     ini.SetBoolValue("Narrator", "bNarrator", narrator, "; Sage narrates on its own when something happens (each narration is one AI request)");
     ini.SetLongValue("Narrator", "iCooldownSeconds", narratorCooldown, "; at least this many seconds between two narrations (20-900)");

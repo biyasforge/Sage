@@ -29,8 +29,9 @@ ApiAgent::Endpoint ApiAgent::ResolveEndpoint(bool a_start) {
         e.identity = "a small AI model running on this PC (" + (e.model.empty() ? std::string("built-in") : e.model) + ")";
         e.extra = { { "chat_template_kwargs", { { "enable_thinking", false } } } };
         e.timeoutSec = 300;
-        e.historyBudget = 12000;   // the small model has a 16k-token window: persona + tools + history must fit
+        e.historyBudget = 8000;    // the small model has a 16k-token window: persona + tools + history must fit
         e.toolResultMax = 3000;
+        e.small = true;
         if (!server.Installed()) {
             e.problem = "The Built-in AI is not installed. Download the optional file \"Sage - Built-in AI\" from the Sage page on Nexus.";
             return e;
@@ -51,6 +52,7 @@ ApiAgent::Endpoint ApiAgent::ResolveEndpoint(bool a_start) {
     e.key = SecretStore::Unprotect(cfg.apiKeyProtected);
     const bool needsKey = preset ? preset->needsKey && preset->name != "Custom" : false;
     e.identity = "the AI model " + e.model + " from " + e.provider;
+    e.small = cfg.apiSmallModel;
     if (base.empty()) e.problem = "Set the AI address in Settings > AI (or pick a provider).";
     else if (e.model.empty()) e.problem = "Type a model name in Settings > AI (for example gpt-4.1-mini, gemini-2.5-flash or llama3.1).";
     else if (needsKey && e.key.empty()) e.problem = "Add your " + e.provider + " API key in Settings > AI.";
@@ -190,8 +192,9 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         return;
     }
 
-    const std::string system = cfg.SystemPrompt(ep.identity);   // rebuilt every turn: persona changes apply at once
-    const std::string context = GameTools::ContextSnapshot();
+    const std::string context = GameTools::ContextSnapshot();   // also refreshes the character name for the bio
+    // Rebuilt every turn: persona and bio changes apply at once.
+    const std::string system = ep.small ? cfg.SystemPromptSmall(ep.identity) : cfg.SystemPrompt(ep.identity);
     if (Cancelled(a_generation)) return;
 
     const std::string modelKey = ep.provider + "|" + ep.model;
@@ -207,10 +210,19 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
     std::vector<ApiProtocol::ToolSpec> tools;
     for (const auto& t : GameTools::All()) {
         if (t.name == "look_at_screen" && (!cfg.allowScreenshots || !cfg.apiVision || cfg.engine == Engine::Builtin)) continue;
+        // Small models choose better from fewer tools: leave out the expert ones.
+        if (ep.small && (t.name == "read_mod_settings" || t.name == "find_global_variables" || t.name == "list_installed_mods" ||
+                            t.name == "get_actor_values"))
+            continue;
         tools.push_back({ t.name, t.description, t.inputSchema });
     }
 
     bool retried429 = false;
+    bool forceTool = false;        // small models: the last reply only promised an action, insist on a tool call
+    bool forcedOnce = false;
+    bool ranCommand = false;       // a console command was run this turn (never force a second round of commands)
+    std::string promised;          // the promise we asked again about (shown if the server refuses to force a tool)
+    const bool narrating = a_item.text.rfind("[Narrate]", 0) == 0 || a_item.text.rfind("[Decision]", 0) == 0;
     for (int round = 0; round < kMaxToolRounds;) {
         std::vector<ApiProtocol::Turn> turns{ { "system", system } };
         {
@@ -218,8 +230,23 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
             turns.insert(turns.end(), _history.begin(), _history.end());
         }
         turns = ApiProtocol::Trim(turns, ep.historyBudget);
+        if (ep.small) {
+            // Only the newest question keeps its [Context] line: small models copy old ones into their answers.
+            std::size_t lastUser = turns.size();
+            for (std::size_t i = turns.size(); i-- > 0;)
+                if (turns[i].role == "user") {
+                    lastUser = i;
+                    break;
+                }
+            for (std::size_t i = 0; i < lastUser; ++i)
+                if (turns[i].role == "user") turns[i].text = ApiProtocol::WithoutContext(turns[i].text);
+        }
         const bool vision = cfg.apiVision && !ep.builtin;
-        const std::string body = ApiProtocol::BuildRequest(ep.model, turns, useTools ? tools : std::vector<ApiProtocol::ToolSpec>{}, vision, ep.extra).dump(
+        nlohmann::json extra = ep.extra.is_object() ? ep.extra : nlohmann::json::object();
+        const bool forcedNow = forceTool;
+        if (forceTool) extra["tool_choice"] = "required";
+        forceTool = false;
+        const std::string body = ApiProtocol::BuildRequest(ep.model, turns, useTools ? tools : std::vector<ApiProtocol::ToolSpec>{}, vision, extra).dump(
             -1, ' ', false, nlohmann::json::error_handler_t::replace);
 
         const auto res = _http.PostJson(ep.url, body, ep.key, ep.timeoutSec);
@@ -243,6 +270,19 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
             }
             Chat::Get().SetStatus("Thinking...");
             continue;
+        }
+        if (forcedNow && res.status == 400) {
+            // This server does not accept tool_choice "required": keep the answer we had.
+            logger::info("ApiAgent: {} refused tool_choice=required ({})", ep.provider, ApiProtocol::Clip(res.body, 200));
+            const std::string answer = promised.empty() ? std::string("...") : promised;
+            {
+                std::lock_guard l(_histLock);
+                _history.push_back({ "assistant", answer });
+            }
+            Compact(turnStart);
+            Chat::Get().Add(Chat::Role::Sage, answer);
+            if (onAnswer) onAnswer(answer);
+            return;
         }
         if (useTools && ApiProtocol::IsToolRejection(res.status, res.body)) {
             useTools = false;
@@ -271,7 +311,16 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         }
 
         if (reply->calls.empty()) {
-            const std::string answer = reply->text.empty() ? std::string("...") : reply->text;
+            std::string text = ep.small ? ApiProtocol::StripEcho(reply->text) : reply->text;
+            if (ep.small && useTools && !narrating && !forcedOnce && !ranCommand && ApiProtocol::PromisesAction(text)) {
+                // It said it would do something but did not call a tool: ask again, this time a tool call is required.
+                logger::info("ApiAgent: the model only promised an action, asking again with a required tool call: {}", ApiProtocol::Clip(text, 200));
+                forcedOnce = true;
+                forceTool = true;
+                promised = text;
+                continue;
+            }
+            const std::string answer = text.empty() ? std::string("...") : text;
             {
                 std::lock_guard l(_histLock);
                 _history.push_back({ "assistant", answer });
@@ -289,6 +338,7 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         std::vector<ApiProtocol::Turn> pictures;
         for (const auto& call : reply->calls) {
             if (Cancelled(a_generation)) break;
+            if (call.name == "run_console_command") ranCommand = true;
             Chat::Get().SetStatus("Analyzing: " + Readable(call.name) + "...");
             ApiProtocol::Turn out{ "tool", "" };
             out.toolCallId = call.id;

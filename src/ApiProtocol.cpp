@@ -205,3 +205,39 @@ std::string ApiProtocol::Clip(const std::string& a_text, std::size_t a_max) {
     while (cut > 0 && (static_cast<unsigned char>(a_text[cut]) & 0xC0) == 0x80) --cut;   // do not split a UTF-8 character
     return a_text.substr(0, cut) + "... [cut]";
 }
+
+bool ApiProtocol::PromisesAction(const std::string& a_text) {
+    const std::string t = Lower(a_text);
+    static const char* kPhrases[] = {
+        "i will now", "i'll now", "let me ", "i am now", "i'm now", "i am going to", "i'm going to", "i will scan", "i will check",
+        "i will retrieve", "i will look", "i will search", "i will learn", "i will teach", "i will add", "i will run", "i will grant",
+        "i will give", "i will start", "i will first", "i will use", "i'll scan", "i'll check", "i'll look", "i'll search",
+        "i'll add", "i'll run", "i'll give", "i'll start", "scanning", "retrieving", "one moment", "please wait", "allow me a moment",
+        "[scan", "[check", "[search", "[retriev", "je vais ", "laissez-moi", "un instant", "je v\xc3\xa9rifie", "je regarde",
+    };
+    for (const char* p : kPhrases)
+        if (t.find(p) != std::string::npos) return true;
+    return false;
+}
+
+std::string ApiProtocol::StripEcho(const std::string& a_text) {
+    std::string t = a_text;
+    for (;;) {
+        std::size_t i = 0;
+        while (i < t.size() && std::isspace(static_cast<unsigned char>(t[i]))) ++i;
+        if (t.compare(i, 9, "[Context:") == 0 || t.compare(i, 7, "[Typed]") == 0 || t.compare(i, 8, "[Spoken]") == 0) {
+            const auto close = t.find(']', i);
+            if (close == std::string::npos) return {};
+            t.erase(0, close + 1);
+            continue;
+        }
+        t.erase(0, i);
+        return t;
+    }
+}
+
+std::string ApiProtocol::WithoutContext(const std::string& a_userText) {
+    if (a_userText.rfind("[Context:", 0) != 0) return a_userText;
+    const auto nl = a_userText.find('\n');
+    return nl == std::string::npos ? a_userText : a_userText.substr(nl + 1);
+}

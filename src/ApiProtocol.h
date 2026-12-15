@@ -63,4 +63,14 @@ namespace ApiProtocol {
     std::vector<Turn> Trim(const std::vector<Turn>& a_history, std::size_t a_budgetChars);
 
     std::string Clip(const std::string& a_text, std::size_t a_max);
+
+    // ---- help for small local models
+
+    // The reply says it is about to do something ("I will scan your inventory", "Let me check...",
+    // "[Scanning...]") instead of doing it. Small models often stop there without calling a tool.
+    bool PromisesAction(const std::string& a_text);
+    // Removes a copied "[Context: ...]" / "[Typed]" header that small models sometimes repeat at the start.
+    std::string StripEcho(const std::string& a_text);
+    // A past user turn without its "[Context: ...]" line (only the newest question keeps it).
+    std::string WithoutContext(const std::string& a_userText);
 }

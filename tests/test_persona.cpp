@@ -130,3 +130,20 @@ TEST_CASE("persona voices: presets and persona files") {
 TEST_CASE("narration requests are explained in the rules") {
     CHECK(Persona::Build("Sage", "Master", "", "x").find("[Narrate]") != std::string::npos);
 }
+
+TEST_CASE("small-model prompt: tool-first, short, persona and bio kept, placeholders filled") {
+    const auto full = Persona::Compose(Persona::FindPreset("sage")->character, "Sage", "Master", "", "x");
+    const auto small = Persona::ComposeSmall(Persona::FindPreset("sage")->character, "Sage", "Master", "Be brief.", "a small AI",
+        "Master's character (notes):\nRace: Redguard");
+    CHECK(small.size() < full.size());
+    CHECK(small.find("TOOLS FIRST") != std::string::npos);
+    CHECK(small.find("run_console_command") != std::string::npos);
+    CHECK(small.find("Great Sage") != std::string::npos);
+    CHECK(small.find("Be brief.") != std::string::npos);
+    CHECK(small.find("Race: Redguard") != std::string::npos);
+    CHECK(small.find("you are a small AI") != std::string::npos);
+    CHECK(small.find("{CALLME}") == std::string::npos);
+    CHECK(small.find("{NAME}") == std::string::npos);
+    CHECK(small.find("0A012345") == std::string::npos);
+    CHECK(small.find("[Decision]") != std::string::npos);
+}
