@@ -218,10 +218,12 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
     }
 
     bool retried429 = false;
-    bool forceTool = false;        // small models: the last reply only promised an action, insist on a tool call
-    bool forcedOnce = false;
-    bool ranCommand = false;       // a console command was run this turn (never force a second round of commands)
-    std::string promised;          // the promise we asked again about (shown if the server refuses to force a tool)
+    // Small models sometimes answer without the tool they needed ("I will scan your inventory", or a guess).
+    // Sage then sends that answer back once with a short reminder to call the tool (only for this request).
+    std::vector<ApiProtocol::Turn> nudge;
+    bool nudged = false;
+    bool usedTools = false;        // the model called a tool this turn
+    bool ranCommand = false;       // a console command was run this turn (never push for a second round of commands)
     const bool narrating = a_item.text.rfind("[Narrate]", 0) == 0 || a_item.text.rfind("[Decision]", 0) == 0;
     for (int round = 0; round < kMaxToolRounds;) {
         std::vector<ApiProtocol::Turn> turns{ { "system", system } };
@@ -241,12 +243,10 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
             for (std::size_t i = 0; i < lastUser; ++i)
                 if (turns[i].role == "user") turns[i].text = ApiProtocol::WithoutContext(turns[i].text);
         }
+        turns.insert(turns.end(), nudge.begin(), nudge.end());   // a reminder to call a tool, for this request only
+        nudge.clear();
         const bool vision = cfg.apiVision && !ep.builtin;
-        nlohmann::json extra = ep.extra.is_object() ? ep.extra : nlohmann::json::object();
-        const bool forcedNow = forceTool;
-        if (forceTool) extra["tool_choice"] = "required";
-        forceTool = false;
-        const std::string body = ApiProtocol::BuildRequest(ep.model, turns, useTools ? tools : std::vector<ApiProtocol::ToolSpec>{}, vision, extra).dump(
+        const std::string body = ApiProtocol::BuildRequest(ep.model, turns, useTools ? tools : std::vector<ApiProtocol::ToolSpec>{}, vision, ep.extra).dump(
             -1, ' ', false, nlohmann::json::error_handler_t::replace);
 
         const auto res = _http.PostJson(ep.url, body, ep.key, ep.timeoutSec);
@@ -270,19 +270,6 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
             }
             Chat::Get().SetStatus("Thinking...");
             continue;
-        }
-        if (forcedNow && res.status == 400) {
-            // This server does not accept tool_choice "required": keep the answer we had.
-            logger::info("ApiAgent: {} refused tool_choice=required ({})", ep.provider, ApiProtocol::Clip(res.body, 200));
-            const std::string answer = promised.empty() ? std::string("...") : promised;
-            {
-                std::lock_guard l(_histLock);
-                _history.push_back({ "assistant", answer });
-            }
-            Compact(turnStart);
-            Chat::Get().Add(Chat::Role::Sage, answer);
-            if (onAnswer) onAnswer(answer);
-            return;
         }
         if (useTools && ApiProtocol::IsToolRejection(res.status, res.body)) {
             useTools = false;
@@ -312,12 +299,12 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
 
         if (reply->calls.empty()) {
             std::string text = ep.small ? ApiProtocol::StripEcho(reply->text) : reply->text;
-            if (ep.small && useTools && !narrating && !forcedOnce && !ranCommand && ApiProtocol::PromisesAction(text)) {
-                // It said it would do something but did not call a tool: ask again, this time a tool call is required.
-                logger::info("ApiAgent: the model only promised an action, asking again with a required tool call: {}", ApiProtocol::Clip(text, 200));
-                forcedOnce = true;
-                forceTool = true;
-                promised = text;
+            if (ep.small && useTools && !narrating && !nudged && !ranCommand &&
+                (ApiProtocol::PromisesAction(text) || (!usedTools && ApiProtocol::AsksAboutGame(a_item.text)))) {
+                logger::info("ApiAgent: the model answered without the tool it needed, reminding it once: {}", ApiProtocol::Clip(text, 200));
+                nudged = true;
+                nudge = { { "assistant", text }, { "user", ApiProtocol::ToolNudge() } };
+                Chat::Get().SetStatus("Checking the game...");
                 continue;
             }
             const std::string answer = text.empty() ? std::string("...") : text;
@@ -338,6 +325,7 @@ void ApiAgent::RunTurn(const Pending& a_item, std::uint64_t a_generation) {
         std::vector<ApiProtocol::Turn> pictures;
         for (const auto& call : reply->calls) {
             if (Cancelled(a_generation)) break;
+            usedTools = true;
             if (call.name == "run_console_command") ranCommand = true;
             Chat::Get().SetStatus("Analyzing: " + Readable(call.name) + "...");
             ApiProtocol::Turn out{ "tool", "" };

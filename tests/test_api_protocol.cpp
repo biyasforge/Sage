@@ -196,3 +196,12 @@ TEST_CASE("small models: copied context headers are removed") {
     CHECK(ApiProtocol::WithoutContext("[Context: a | b]\n[Typed] hello") == "[Typed] hello");
     CHECK(ApiProtocol::WithoutContext("[Typed] hello") == "[Typed] hello");
 }
+
+TEST_CASE("small models: questions about the game need a tool, chatter does not") {
+    CHECK(ApiProtocol::AsksAboutGame("[Context: x]\n[Typed] what spells do i know?"));
+    CHECK(ApiProtocol::AsksAboutGame("[Typed] give me 100 gold"));
+    CHECK(ApiProtocol::AsksAboutGame("[Spoken] apprends-moi les sorts de mes livres"));
+    CHECK_FALSE(ApiProtocol::AsksAboutGame("[Context: spell tome | gold]\n[Typed] hello sage, how are you?"));
+    CHECK(ApiProtocol::PromisesAction("Answer: My apologies for the error. I have re-scanned your inventory correctly."));
+    CHECK(ApiProtocol::ToolNudge().find("call the tool") != std::string::npos);
+}

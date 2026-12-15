@@ -69,6 +69,11 @@ namespace ApiProtocol {
     // The reply says it is about to do something ("I will scan your inventory", "Let me check...",
     // "[Scanning...]") instead of doing it. Small models often stop there without calling a tool.
     bool PromisesAction(const std::string& a_text);
+    // The player's message asks about the game itself (items, spells, quests, stats, the place, people...):
+    // an answer to it without any tool call is a guess.
+    bool AsksAboutGame(const std::string& a_userText);
+    // The message Sage sends back when a small model answered without the tool it needed.
+    std::string ToolNudge();
     // Removes a copied "[Context: ...]" / "[Typed]" header that small models sometimes repeat at the start.
     std::string StripEcho(const std::string& a_text);
     // A past user turn without its "[Context: ...]" line (only the newest question keeps it).

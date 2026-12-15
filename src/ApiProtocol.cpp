@@ -213,7 +213,7 @@ bool ApiProtocol::PromisesAction(const std::string& a_text) {
         "i will retrieve", "i will look", "i will search", "i will learn", "i will teach", "i will add", "i will run", "i will grant",
         "i will give", "i will start", "i will first", "i will use", "i'll scan", "i'll check", "i'll look", "i'll search",
         "i'll add", "i'll run", "i'll give", "i'll start", "scanning", "retrieving", "one moment", "please wait", "allow me a moment",
-        "[scan", "[check", "[search", "[retriev", "je vais ", "laissez-moi", "un instant", "je v\xc3\xa9rifie", "je regarde",
+        "[scan", "[check", "[search", "[retriev", "re-scan", "rescan", "have scanned", "i scanned", "have checked", "je vais ", "laissez-moi", "un instant", "je v\xc3\xa9rifie", "je regarde",
     };
     for (const char* p : kPhrases)
         if (t.find(p) != std::string::npos) return true;
@@ -240,4 +240,24 @@ std::string ApiProtocol::WithoutContext(const std::string& a_userText) {
     if (a_userText.rfind("[Context:", 0) != 0) return a_userText;
     const auto nl = a_userText.find('\n');
     return nl == std::string::npos ? a_userText : a_userText.substr(nl + 1);
+}
+
+bool ApiProtocol::AsksAboutGame(const std::string& a_userText) {
+    std::string t = Lower(WithoutContext(a_userText));
+    static const char* kWords[] = {
+        "inventory", "spell", "tome", "book", "item", "gold", "septim", "potion", "weapon", "armor", "armour", "gear", "equip",
+        "quest", "objective", "skill", "perk", "level", "health", "magicka", "stamina", "where am i", "where is", "weather",
+        "follower", "enemy", "enemies", "learn", "give me", "add ", "carry", "shout", "power", "faction", "guild", "effect",
+        "inventaire", "sort", "livre", "objet", "quête", "quete", "compétence", "competence", "donne", "apprend", "où suis", "ou suis",
+    };
+    for (const char* w : kWords)
+        if (t.find(w) != std::string::npos) return true;
+    return false;
+}
+
+std::string ApiProtocol::ToolNudge() {
+    return "[Sage] You answered without calling a tool, so your answer is a guess. Call the tool that gives the real data now "
+           "(get_inventory for items and spell tomes, get_spells for known spells, get_player_status for stats and effects, "
+           "get_location for the place, get_quests for quests, run_console_command to do what was asked). "
+           "Do not apologize and do not answer yet: call the tool.";
 }
